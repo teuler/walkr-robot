@@ -1,0 +1,181 @@
+<?xml version="1.0"?>
+<robot name="walkr" xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!--
+    Geometry and joint limits are loaded from `../config/walkr_params.yaml`,
+    the single source of truth mirrored from `hpx_srv.bas`. Do not hardcode
+    dimensions here; edit that YAML file instead when the firmware's
+    robot-specific constants change.
+
+    Leg placement: leg i's coxa is mounted on the body circumference at
+    angle `coxa_offset_deg[i]` (measured from the ROS +x/forward axis,
+    counterclockwise about +z/up, standard math convention). At coxa
+    angle = 0, the leg points radially outward, straight away from the
+    body, at that same mount angle. Mount position and zero-pointing
+    direction are therefore derived from the single shared angle `yaw`
+    below; do not compute them independently, or they can drift apart
+    (this is what caused the original per-leg misalignment bug).
+  -->
+
+  <xacro:property name="params_yaml_path" value="$(find walkr_description)/config/walkr_params.yaml"/>
+  <xacro:property name="params" value="${xacro.load_yaml(params_yaml_path)}"/>
+  <xacro:property name="leg_n" value="${params['leg_n']}"/>
+  <xacro:property name="cox_len" value="${params['segment_length_mm']['coxa'] / 1000.0}"/>
+  <xacro:property name="fem_len" value="${params['segment_length_mm']['femur'] / 1000.0}"/>
+  <xacro:property name="tib_len" value="${params['segment_length_mm']['tibia'] / 1000.0}"/>
+  <xacro:property name="body_r" value="${params['body_radius_mm'] / 1000.0}"/>
+  <xacro:property name="coxa_offset_deg" value="${params['coxa_offset_deg']}"/>
+  <xacro:property name="servo_range_deg" value="${params['servo_range_deg']}"/>
+  <xacro:property name="leg_servo_id" value="${params['leg_servo_id']}"/>
+
+  <!-- Visual/collision thickness for the primitive link shapes (no CAD yet) -->
+  <xacro:property name="link_radius" value="0.01"/>
+  <xacro:property name="body_height" value="0.03"/>
+
+  <!--
+    The real tibia is curved so the foot sits closer to the body than a
+    straight rod would place it. This is a purely cosmetic visual/collision
+    detail; the firmware's IK already treats `tib_len` as the straight-
+    line joint-to-foot-tip distance (confirmed against hpx_srv.bas), so no
+    joint or kinematic value changes here. Modeled as two equal-length
+    segments meeting at `tibia_bend_deg`, solved so the straight-line
+    distance from the tibia joint to the foot tip still equals `tib_len`
+    exactly (segment length L satisfies
+    2*L^2*(1+cos(bend)) = tib_len^2 by the law of cosines).
+  -->
+  <xacro:property name="tibia_bend_deg" value="45"/>
+  <xacro:property name="tibia_seg_len"
+                   value="${tib_len / sqrt(2*(1+cos(radians(tibia_bend_deg))))}"/>
+
+  <material name="walkr_body"><color rgba="0.7 0.7 0.2 1"/></material>
+  <material name="walkr_coxa"><color rgba="0.8 0.4 0.0 1"/></material>
+  <material name="walkr_femur"><color rgba="0.0 0.5 0.8 1"/></material>
+  <material name="walkr_tibia"><color rgba="0.6 0.6 0.6 1"/></material>
+
+  <link name="base_link">
+    <visual>
+      <geometry><cylinder radius="${body_r}" length="${body_height}"/></geometry>
+      <material name="walkr_body"/>
+    </visual>
+    <collision>
+      <geometry><cylinder radius="${body_r}" length="${body_height}"/></geometry>
+    </collision>
+  </link>
+
+  <!--
+    One leg: coxa (yaw, about ros z), femur (pitch, about ros y),
+    tibia (pitch, about ros y). Joint limits come from `servo_range_deg`
+    (indexed by servo ID - 1, i.e. leg_servo_id[leg_index][limb_index] - 1).
+    Joint zero corresponds to raw servo position 2048 (`servo_zero_position`).
+  -->
+  <xacro:macro name="walkr_leg" params="leg_index">
+    <xacro:property name="yaw_deg" value="${coxa_offset_deg[leg_index]}"/>
+    <xacro:property name="yaw" value="${radians(yaw_deg)}"/>
+    <xacro:property name="origin_x" value="${body_r * cos(yaw)}"/>
+    <xacro:property name="origin_y" value="${body_r * sin(yaw)}"/>
+    <xacro:property name="cox_id" value="${leg_servo_id[leg_index][0]}"/>
+    <xacro:property name="fem_id" value="${leg_servo_id[leg_index][1]}"/>
+    <xacro:property name="tib_id" value="${leg_servo_id[leg_index][2]}"/>
+    <xacro:property name="cox_min" value="${radians(servo_range_deg[cox_id - 1][0])}"/>
+    <xacro:property name="cox_max" value="${radians(servo_range_deg[cox_id - 1][1])}"/>
+    <xacro:property name="fem_min" value="${radians(servo_range_deg[fem_id - 1][0])}"/>
+    <xacro:property name="fem_max" value="${radians(servo_range_deg[fem_id - 1][1])}"/>
+    <xacro:property name="tib_min" value="${radians(servo_range_deg[tib_id - 1][0])}"/>
+    <xacro:property name="tib_max" value="${radians(servo_range_deg[tib_id - 1][1])}"/>
+
+    <link name="leg${leg_index}_coxa">
+      <visual>
+        <origin xyz="${cox_len / 2} 0 0" rpy="0 ${pi/2} 0"/>
+        <geometry><cylinder radius="${link_radius}" length="${cox_len}"/></geometry>
+        <material name="walkr_coxa"/>
+      </visual>
+      <collision>
+        <origin xyz="${cox_len / 2} 0 0" rpy="0 ${pi/2} 0"/>
+        <geometry><cylinder radius="${link_radius}" length="${cox_len}"/></geometry>
+      </collision>
+    </link>
+
+    <joint name="leg${leg_index}_coxa_joint" type="revolute">
+      <parent link="base_link"/>
+      <child link="leg${leg_index}_coxa"/>
+      <origin xyz="${origin_x} ${origin_y} 0" rpy="0 0 ${yaw}"/>
+      <axis xyz="0 0 1"/>
+      <limit lower="${cox_min}" upper="${cox_max}" effort="10" velocity="5"/>
+    </joint>
+
+    <link name="leg${leg_index}_femur">
+      <visual>
+        <origin xyz="${fem_len / 2} 0 0" rpy="0 ${pi/2} 0"/>
+        <geometry><cylinder radius="${link_radius}" length="${fem_len}"/></geometry>
+        <material name="walkr_femur"/>
+      </visual>
+      <collision>
+        <origin xyz="${fem_len / 2} 0 0" rpy="0 ${pi/2} 0"/>
+        <geometry><cylinder radius="${link_radius}" length="${fem_len}"/></geometry>
+      </collision>
+    </link>
+
+    <joint name="leg${leg_index}_femur_joint" type="revolute">
+      <parent link="leg${leg_index}_coxa"/>
+      <child link="leg${leg_index}_femur"/>
+      <origin xyz="${cox_len} 0 0" rpy="0 0 0"/>
+      <axis xyz="0 1 0"/>
+      <limit lower="${fem_min}" upper="${fem_max}" effort="10" velocity="5"/>
+    </joint>
+
+    <!--
+      Tibia link shape: two straight segments of length `tibia_seg_len`,
+      kinked by `tibia_bend_deg` at their join (cosmetic only, see the
+      `tibia_bend_deg` comment above; the foot tip still sits exactly
+      `tib_len` from this link's origin, i.e. from the tibia joint).
+      Segment 1 runs along local +x; segment 2 continues from its end,
+      rotated by -tibia_bend_deg about local y (bends toward local -z,
+      which is "toward the body"; see the tibia joint's own +90 deg
+      pitch fix above for why local -z is "down"/"toward body" here).
+    -->
+    <link name="leg${leg_index}_tibia">
+      <visual>
+        <origin xyz="${tibia_seg_len / 2} 0 0" rpy="0 ${pi/2} 0"/>
+        <geometry><cylinder radius="${link_radius}" length="${tibia_seg_len}"/></geometry>
+        <material name="walkr_tibia"/>
+      </visual>
+      <collision>
+        <origin xyz="${tibia_seg_len / 2} 0 0" rpy="0 ${pi/2} 0"/>
+        <geometry><cylinder radius="${link_radius}" length="${tibia_seg_len}"/></geometry>
+      </collision>
+      <visual>
+        <origin xyz="${tibia_seg_len + tibia_seg_len/2*cos(radians(tibia_bend_deg))} 0 ${-tibia_seg_len/2*sin(radians(tibia_bend_deg))}"
+                rpy="0 ${pi/2 + radians(tibia_bend_deg)} 0"/>
+        <geometry><cylinder radius="${link_radius}" length="${tibia_seg_len}"/></geometry>
+        <material name="walkr_tibia"/>
+      </visual>
+      <collision>
+        <origin xyz="${tibia_seg_len + tibia_seg_len/2*cos(radians(tibia_bend_deg))} 0 ${-tibia_seg_len/2*sin(radians(tibia_bend_deg))}"
+                rpy="0 ${pi/2 + radians(tibia_bend_deg)} 0"/>
+        <geometry><cylinder radius="${link_radius}" length="${tibia_seg_len}"/></geometry>
+      </collision>
+    </link>
+
+    <joint name="leg${leg_index}_tibia_joint" type="revolute">
+      <parent link="leg${leg_index}_femur"/>
+      <child link="leg${leg_index}_tibia"/>
+      <!--
+        At tibia angle = 0, the tibia points straight down (-z),
+        perpendicular to the femur, not colinear with it; hence the
+        fixed +90 deg pitch here, on top of which the joint's own
+        rotation is applied.
+      -->
+      <origin xyz="${fem_len} 0 0" rpy="0 ${pi/2} 0"/>
+      <axis xyz="0 1 0"/>
+      <limit lower="${tib_min}" upper="${tib_max}" effort="10" velocity="5"/>
+    </joint>
+  </xacro:macro>
+
+  <xacro:walkr_leg leg_index="0"/>
+  <xacro:walkr_leg leg_index="1"/>
+  <xacro:walkr_leg leg_index="2"/>
+  <xacro:walkr_leg leg_index="3"/>
+  <xacro:walkr_leg leg_index="4"/>
+  <xacro:walkr_leg leg_index="5"/>
+
+</robot>

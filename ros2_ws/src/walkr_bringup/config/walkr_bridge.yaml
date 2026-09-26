@@ -1,0 +1,7 @@
+# UDP bridge connection/timing settings only. Robot dimensions and servo
+# mapping deliberately do NOT live here -- see
+# walkr_description/config/walkr_params.yaml, the single source of truth.
+udp_joint_bridge:
+  ros__parameters:
+    udp_port: 5005
+    publish_rate_hz: 50.0
