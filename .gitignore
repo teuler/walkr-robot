@@ -27,3 +27,6 @@ ENV/
 # OS
 .DS_Store
 Thumbs.db
+
+# Older code for reference (from hexapod)
+code_mmbasic/old_version
