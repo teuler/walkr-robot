@@ -1,4 +1,4 @@
-' hexapod-server extended v0.3.05
+' hexapod-server extended v0.3.06
 ' -------------------------------
 ' Makes the robot move and walk, monitors servo load and voltage.
 ' ...
@@ -19,6 +19,9 @@
 ' v0.3.05 (2026-09-19)
 ' - ST3215 routines moved into a library
 ' - libraries are loaded from within the program
+' - Move servos to zero (resting) position when escaping the program
+' - If USE_UDP is set and WiFi is enabled, position data is sent to `UDP_IP$`
+'   for visualization (e.g., by ROS2)
 '
 ' Options:
 '   OPTION COLORCODE ON
@@ -44,6 +47,7 @@
 ' ---------------------------------------------------------------------------
 ' Load libraries
 Library Load "lib_input.bas", "lib_st3215.bas"
+Option Profiling On
 
 ' Set Options
 Option Base 0
@@ -63,7 +67,7 @@ GoTo Start
 Main:
   ' Debug options:
   ' (DEB_SRV, DEB_VERB, DEB_GAIT, DEB_INP, DEB_IK, DEB_COM, DEB_MOV)
-  DEBUG = DEB_VERB Or DEB_IK
+  DEBUG = 0 'DEB_VERB Or DEB_IK
 
   ' Configuration
   Dim Integer USE_TERMINAL = 0
@@ -71,7 +75,7 @@ Main:
   Dim Integer USE_UDP      = 1 ' 1=send state data via WiFi
 
   ' Control variables
-  Dim Integer t_loop, ch
+  Dim Integer t_loop, ch, res
   Dim Float t_term
   Dim String s$ Length 8
   If USE_INPUT > 0 Then
@@ -111,8 +115,9 @@ Main:
     */
 
     ' If a posture is being assumed, update this
+    /*
     R.updatePosture
-
+    */
     ' Handle input, exit on ESC
     If USE_INPUT = 0 Then
       ' Client mode
@@ -138,7 +143,31 @@ Main:
         R.inputWalk inp.tl_x, inp.tl_z, inp.tr_y, inp.ds
       EndIf
     EndIf
-    If ch = 27 Then R.running = 0 : Exit Do
+    If ch = 27 Then
+      ' Turn off input and gait generator, move all servos to 0 degrees
+      ' and exit loop
+      ' TODO: Needs to be done propper
+      If R.running = 2 Then
+        Print "Moving servos to resting positions ..."
+        R.inputToResting
+        R.switchGaitGen 0
+        Math Set 0, ggn.legAng()
+        ggn.dtMov = 1000
+        R._executeMove
+        res = R.waitForServos(Timer +ggn.dtMov, 2500)
+        Print "| "+Choice(res = 1, "Done.", "Time-out")
+      EndIf
+      R.running = 0
+      Exit Do
+    EndIf
+    /*
+    ' TEMPORARY: Test of postures
+    If ch = 112 Then
+      ' Showing posture
+      inp.postureID = 3
+      R.showPosture inp.postureID
+    EndIf
+    */
 
     ' Update information in terminal window, if requested
     If USE_TERMINAL And t_term +200 < t_loop Then
@@ -155,6 +184,21 @@ Main:
   R.Shutdown
   End
 
+
+Sub R.showPosture ip%
+  ' Showing posture
+  Local Integer j1, nj
+  R.showingOff = 1
+  pst.state(0) = ip%
+  j1 = pst.n(ip% -1, 0)
+  nj = pst.n(ip% -1, 1)
+  pst.state(1) = j1   ' start row in `pst._data()`
+  pst.state(2) = nj   ' n steps
+  pst.state(3) = 0    ' time of last step (ms)
+  Print "|<Showing #"+Str$(ip%)+" "+Str$(j1)+"..."+Str$(j1+nj-1)
+End Sub
+
+
 ' ===========================================================================
 ' Start of robot's definitions
 ' ---------------------------------------------------------------------------
@@ -162,7 +206,7 @@ Start:
   ' Set data read pointer here
   StartR: Restore StartR
 
-  Const R.VERSION$              = "0.3.05"
+  Const R.VERSION$              = "0.3.06"
   Const R.NAME$                 = "walkr|server"
   Const R.CHIP$                 = RIGHT$(MM.Info(Device), 7)
   Option Platform R.NAME$
@@ -483,12 +527,13 @@ Sub R.Init
 
   ' Posture data
   ' `state(postureID, step, i0, nSteps, last_t_ms)`
-  /*
-  Dim pst.state(3) = (-1, 0,0, 0)
-  Dim integer pst.n(1,1)
-  Data 0,4, 4,8
+  Dim Float pst.state(3)
+  Dim Integer pst.n(2, 1)
+  Data 0,4, 4,8, 12,2
   Read pst.n()
-  Dim pst.data(11,11)
+  Dim Float pst._data(11, 12)
+  Data -1, 0, 0, 0
+  Read pst.state()
   ' #1
   '    dt   bo_y, tl_x, tl_z, tr_y, lh, bp_x, bp_z, br_x, br_y, br_z, ds
   Data  500,  10,    0,  -20,    0, 48,    0,   10,   -6,    0,    0,  50
@@ -504,8 +549,10 @@ Sub R.Init
   Data  300,   0,    0,    0,    0, 48,    0,   -4,   -3,    0,    0, 160
   Data  200,   0,    0,    0,    0, 48,    0,   -3,   -1,    0,    0, 160
   Data   50,   0,    0,    0,    0, 48,    0,    0,    0,    0,    0, 160
-  Read pst.data()
-  */
+  ' #3
+  Data 1000,   0,    0,    0,    0, 48,    0,    0,    0,    0,    0, 160
+  Data   50,   0,    0,    0,    0, 48,    0,    0,    0,    0,    0, 160
+  Read pst._data()
 
   Print "Ready."
 End Sub
@@ -543,8 +590,11 @@ Sub R.Power _on
       R.resetInput
       R.resetGaitGen
       Pause 500
+      /*
       R.inputBody 0, LEG_LIFT_DEFAULT
       R.inputWalk 0,0,0, DELAY_SPEED_DEFAULT
+      */
+      R.inputToResting
       R.switchGaitGen 1
       R.running = 2
       /*
@@ -556,9 +606,7 @@ Sub R.Power _on
   Else
     If R.running = 2 Then
       ' Powering down sequence ...
-      R.inputBody 0, LEG_LIFT_DEFAULT
-      R.inputPosition 0,0, 0,0,0
-      R.inputWalk 0,0,0, DELAY_SPEED_DEFAULT
+      R.inputToResting
       Print "Powering down ";
       Do
         R.spinGaitGen
@@ -649,19 +697,19 @@ Sub R.updatePosture
     Print "| Posture done."
     Exit Sub
   EndIf
-  Local integer i = pst.state(1), t = pst.state(3)
-  Local v(11)
+  Local Integer i = pst.state(1), t = pst.state(3)
+  Local Float v(11)
   If t = 0 Or Timer > t Then
     ' Perform next step ...
     ' dt_ms, bo_y, tl_x, tl_z, tr_y, lh, bp_x, bp_z, br_x, br_y, br_z, ds
     Print "step=";i
-    Math Slice pst.data(), ,i, v()
+    Math Slice pst._data(), ,i, v()
     R.inputBody v(1), v(5)
     R.inputPosition v(6), v(7), v(8), v(9), v(10)
     R.inputWalk v(2), v(3), v(4), v(11)
     Inc pst.state(1), 1
     Inc pst.state(2), -1
-    pst.state(3) = Timer +pst.data(0,i)
+    pst.state(3) = Timer +pst._data(0,i)
   EndIf
 End Sub
 
@@ -1059,6 +1107,14 @@ Sub R.resetInput
   Read in.delayInput()
 End Sub
 
+
+Sub R.inputToResting
+  ' Quickly sets input to resting
+  R.inputBody 0, LEG_LIFT_DEFAULT
+  R.inputPosition 0,0, 0,0,0
+  R.inputWalk 0,0,0, DELAY_SPEED_DEFAULT
+End Sub
+
 ' - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 Sub R.inputUpdate
   ' Some input parameters are ramped slowly to their target values; this
@@ -1377,6 +1433,7 @@ Sub R._moveAllServos p(), dur_ms%, read_pos_first%
   If DEBUG And DEB_SRV Then _t = Timer -_t : Print "# ";Str$(_t,3,1);"ms]"
 End Sub
 
+
 /*
 Sub R._cbServo
   ' INTERNAL: Timer callback to track servo motion after initiating a move
@@ -1414,6 +1471,29 @@ Sub R._moveCheck pTrg(), inDeg%
 End Sub
 
 
+Function R.waitForServos(t_end_ms, timeout_ms%) As Integer
+  ' Waits until `t_end_ms` (the time when the current move is expected to
+  ' finish, then checks all servos to confirm they actually stopped moving.
+  ' If any are still moving (or not responding), keeps polling until
+  ' `timeout_ms%` has elapsed. Returns 1 if all servos are confirmed stopped
+  '  in time and 0 on timeout.
+  Local Integer i, tRem
+  R.waitForServos = 0
+
+  ' Wait until the move is expected to be finished
+  tRem = t_end_ms -Timer
+  If tRem > 0 Then Pause tRem
+
+  ' Confirm with each servo that it has actually stopped
+  For i=0 To SRV_N -1
+    ST.waitForStop ST.srv(i).ID, MAX(timeout_ms% -(Timer -t_end_ms), 0)
+    If ST.isMoving(ST.srv(i).ID) = 1 Then Exit Function
+    If Timer -t_end_ms > timeout_ms% Then Exit Function
+  Next
+  R.waitForServos = 1
+End Function
+
+' - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 Sub R.servosOff
   ' Switch all servos off
   Local Integer j
@@ -1674,4 +1754,4 @@ Sub _print_timing sVal$, _avg, _sd, _n, _min, _max, sUnit$
 End Sub
 
 ' ---------------------------------------------------------------------------
-                                                                                                                            
+                                                           

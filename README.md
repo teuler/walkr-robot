@@ -1,7 +1,7 @@
 # walkr-robot
 
 Software for a 6-legged, 3-DOF-per-leg (coxa/femur/tibia) hexapod built on
-ST3215 serial servos. The firmware (`__mmbasic/hpx_srv.bas`, running on a
+ST3215 serial servos. The firmware (`code-mmbasic/hpx_srv.bas`, running on a
 Waveshare RP2350-based board) computes each move's leg kinematics and drives
 the servos directly; this repo hosts the PC-side tooling around it.
 
@@ -128,3 +128,42 @@ plain pytest suite that runs without ROS 2 installed:
 ```bash
 uv run pytest tests/test_protocol.py
 ```
+
+## Servo configuration
+
+Two independent tools exist for pinging and configuring an ST3215 servo's
+ID and baud rate directly (e.g. when commissioning a new servo, which ships
+at ID 1 and 1,000,000 bps) — one for the PC, one for the robot's own
+microcontroller:
+
+- **`python-st3215/configure_servo.py`** (run on a PC with the servo wired
+  to a USB-serial adapter):
+  ```bash
+  python configure_servo.py COM6 1 --new-id 5 --new-baud 500000
+  ```
+  See the script's own `--help`/docstring for all options (`--current-baud`,
+  `--new-id`, `--new-baud`, `--debug-lock`).
+
+- **`code-mmbasic/configure_servo.bas`** (run directly on the robot's
+  Waveshare RP2350 board, servo wired to COM1 as in normal operation): an
+  MMBasic port of the same functionality — ping a servo, then optionally
+  change its ID and/or baud rate, with verification and an EEPROM-lock
+  diagnostic mode. It's built entirely on `lib_st3215.bas`'s existing
+  public `ST.*` API (`ST.open`/`ST.ping`/`ST.readReg$`/`ST.writeReg`/etc.,
+  loaded via `Library Load "lib_st3215.bas"`), without modifying that
+  library. Configuration is a block of `Const CFG.*` values at the top of
+  the file (edit, then run — MMBasic has no command-line arguments):
+  ```basic
+  Const CFG.ID              = 1        ' Current ID of the servo
+  Const CFG.CURRENT_BAUD    = 1000000  ' Current baud rate
+  Const CFG.NEW_ID          = 5        ' New ID to assign, or 0 = no change
+  Const CFG.NEW_BAUD        = 500000   ' New baud rate, or 0 = no change
+  Const CFG.DEBUG_LOCK      = 0        ' 1 = run the EEPROM lock diagnostic only
+  ```
+  One behavioral difference from the Python version worth knowing: the
+  Python library's EEPROM writes (ID/baud/lock changes) are fire-and-forget
+  and never wait for a reply, while `lib_st3215.bas`'s `ST.writeReg` does
+  wait up to `ST.TIMEOUT_MS` for the servo's ack. If the servo switches ID
+  before that ack arrives, the write call may simply time out rather than
+  error immediately — harmless here, since a settle delay and ping-based
+  verification follow every change regardless.

@@ -1,0 +1,75 @@
+# Single source of truth for the walkr hexapod's physical dimensions and
+# servo mapping, mirrored from `__mmbasic/hpx_srv.bas`.
+#
+# When the firmware's robot-specific constants change (segment lengths,
+# body geometry, servo limits/signs/mapping), update ONLY this file — both
+# the URDF (walkr_description/urdf/walkr.urdf.xacro) and the UDP bridge
+# node (walkr_bringup/walkr_bringup/robot_params.py) read it at
+# build/runtime, so nothing else needs to change.
+#
+# Units: lengths in [mm], angles in [degree], matching the firmware.
+
+# hpx_srv.bas: LEG_N
+leg_n: 6
+
+# hpx_srv.bas: COX_LEN, FEM_LEN, TIB_LEN
+segment_length_mm:
+  coxa: 48
+  femur: 47
+  tibia: 84
+
+# hpx_srv.bas: BODY_R, BODY_COX_ANG
+body_radius_mm: 60
+body_coxa_angle_step_deg: 60  # leg i sits at i * body_coxa_angle_step_deg
+
+# hpx_srv.bas: COX_OFF_ANG(LEG_N-1) -- Data 0, 60,120,180,240,300
+# Per-leg coxa yaw offset (degree), index 0..5 = leg 0 (RM) .. leg 5 (RR)
+coxa_offset_deg: [0, 60, 120, 180, 240, 300]
+
+# hpx_srv.bas: SRV_ZERO_DEG_POS, ST.RES (lib_st3215.bas)
+servo_zero_position: 2048
+servo_resolution: 4096   # raw positions per 360 degrees (0..4095)
+
+# hpx_srv.bas: leg.srv(limb, leg) -- maps (limb, leg) to ST3215 servo ID (1..18)
+# limb order: coxa, femur, tibia. leg order: 0=RM,1=RF,2=LF,3=LM,4=LR,5=RR
+# Value = servo ID (1-based); raw UDP packet index = ID - 1.
+leg_servo_id:
+  - [1, 2, 3]      # leg 0 (RM) right-middle: [coxa, femur, tibia]
+  - [4, 5, 6]      # leg 1 (RF) right-front
+  - [7, 8, 9]      # leg 2 (LF) left-front
+  - [10, 11, 12]   # leg 3 (LM) left-middle
+  - [13, 14, 15]   # leg 4 (LR) left-rear
+  - [16, 17, 18]   # leg 5 (RR) right-rear
+
+# hpx_srv.bas: srv.ang_f(LEG_N-1, 2) -- sign applied to leg angle -> servo angle
+# (rows: coxa, femur, tibia; tibia row is -1 for all legs)
+servo_angle_sign:
+  coxa:  [1, 1, 1, 1, 1, 1]
+  femur: [1, 1, 1, 1, 1, 1]
+  tibia: [-1, -1, -1, -1, -1, -1]
+
+# hpx_srv.bas: srv.r_deg(1, SRV_N-1) -- [min_deg, max_deg] per servo ID 1..18
+# Note: MMBasic's `Dim srv.r_deg(1, SRV_N-1)` + `Read` fills the first
+# dimension fastest, so each `Data -X, +Y` pair is (min, max) for one
+# servo, not two full 18-element rows -- verified against
+# `srv.da_deg(j) = srv.r_deg(1,j) - srv.r_deg(0,j)` (must be positive).
+# Indexed 0..17 = servo ID - 1 (same order as the UDP packet payload).
+servo_range_deg:
+  - [-45, 45]   # servo 1  (leg0 coxa)
+  - [-45, 45]   # servo 2  (leg0 femur)
+  - [-45, 45]   # servo 3  (leg0 tibia)
+  - [-45, 45]   # servo 4  (leg1 coxa)
+  - [-45, 45]   # servo 5  (leg1 femur)
+  - [-45, 45]   # servo 6  (leg1 tibia)
+  - [-55, 55]   # servo 7  (leg2 coxa)
+  - [-55, 55]   # servo 8  (leg2 femur)
+  - [-55, 55]   # servo 9  (leg2 tibia)
+  - [-55, 55]   # servo 10 (leg3 coxa)
+  - [-55, 55]   # servo 11 (leg3 femur)
+  - [-55, 55]   # servo 12 (leg3 tibia)
+  - [-90, 35]   # servo 13 (leg4 coxa)
+  - [-90, 35]   # servo 14 (leg4 femur)
+  - [-90, 35]   # servo 15 (leg4 tibia)
+  - [-90, 35]   # servo 16 (leg5 coxa)
+  - [-90, 35]   # servo 17 (leg5 femur)
+  - [-90, 35]   # servo 18 (leg5 tibia)

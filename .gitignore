@@ -28,5 +28,7 @@ ENV/
 .DS_Store
 Thumbs.db
 
-# Older code for reference (from hexapod)
-code-mmbasic/__old_version/
+# Other (temporary) excludes
+archive/
+3d-printed-parts/
+tests/
