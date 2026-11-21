@@ -24,6 +24,15 @@ often `docker-desktop`, an internal distro without a usable `bash`, which
 makes the IP lookup fail with a confusing "execvpe(bash) failed" error.
 Always pass an explicit distro name (here, via `DEFAULT_WSL_DISTRO` or
 `--wsl-distro`).
+
+Message types (see `hpx_srv.bas`, `R__sendServoPosUDP`/`R__sendServoPowUDP`),
+identified by a 4-letter prefix directly followed by the timestamp:
+    "SRVP" <t_ms> "," <pos_0> ... "," <pos_17> "," <dt_move_ms>
+        servo positions (raw ST3215, 0..4095) and move duration [ms]
+    "SRVS" <t_ms> "," <U_0> "," <I_0> "," <T_0> ... "," <U_17> "," <I_17> "," <T_17>
+        servo status: voltage [V*10], current [mA] and temperature [deg C]
+        per servo
+Packets with an unknown type or the wrong number of fields are dropped.
 """
 import argparse
 import socket
@@ -32,6 +41,33 @@ import sys
 from datetime import datetime
 
 DEFAULT_WSL_DISTRO = "Ubuntu-26.04"
+
+N_SERVOS = 18
+
+# Message type ID -> (label, expected number of comma-separated fields,
+# including the leading timestamp)
+MSG_TYPES = {
+    "SRVP": ("servo positions", 1 + N_SERVOS + 1),
+    "SRVS": ("servo status", 1 + 3 * N_SERVOS),
+}
+
+
+def classify_packet(data: bytes) -> tuple[str | None, str]:
+    """Returns (type ID, "") for a valid packet, or (None, reason) if it
+    should be dropped.
+    """
+    try:
+        text = data.decode("ascii")
+    except UnicodeDecodeError:
+        return None, "not ASCII"
+    msg_id = text[:4]
+    if msg_id not in MSG_TYPES:
+        return None, f"unknown type {msg_id!r}"
+    _label, n_fields = MSG_TYPES[msg_id]
+    fields = text[len(msg_id):].split(",")
+    if len(fields) != n_fields:
+        return None, f"{msg_id}: {len(fields)} fields, expected {n_fields}"
+    return msg_id, ""
 
 
 def get_wsl_ip(distro: str) -> str:
@@ -63,9 +99,14 @@ def main() -> None:
     try:
         while True:
             data, addr = listen_sock.recvfrom(4096)
-            forward_sock.sendto(data, (wsl_ip, args.port))
             ts = datetime.now().strftime("%H:%M:%S")
-            print(f"[{ts}] {addr[0]}:{addr[1]} -> forwarded {len(data)} bytes to {wsl_ip}:{args.port}")
+            msg_id, reason = classify_packet(data)
+            if msg_id is None:
+                print(f"[{ts}] {addr[0]}:{addr[1]} -> DROPPED ({reason}): {data[:40]!r}")
+                continue
+            forward_sock.sendto(data, (wsl_ip, args.port))
+            print(f"[{ts}] {addr[0]}:{addr[1]} -> forwarded {msg_id} ({MSG_TYPES[msg_id][0]}, "
+                  f"{len(data)} bytes) to {wsl_ip}:{args.port}")
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:

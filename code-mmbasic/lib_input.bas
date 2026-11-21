@@ -8,7 +8,10 @@
 '
 ' v0.1.2 (2026-09-10)
 ' - Added structured type for input
-''
+' v0.1.3 (2026-10-04)
+' - Refactored to replace `.` with `_` in variable, constant, and procedure
+'   names (to make the job easier for the compiler)
+'
 ' ---------------------------------------------------------------------------
 Print "Keyboard and gamepad input routines in library (not standalone)"
 Print "| Hardware requirements: None"
@@ -77,29 +80,29 @@ Function ctrlByKeyboard(_in As inputT) As Integer
         Print "  F12         - Power up/down"
         Print
       Case 146     ' F2  - Status
-        R.logStateInfo
+        R_logStateInfo
 
       Case 49,50   ' 1,2 - delay speed
-        If R.running = 2 Then
+        If R_running = 2 Then
           Inc _in.ds, Choice(ch = 49, -10, 10)
           _in.ds = MIN(MAX(_in.ds, 0), DELAY_SPEED_MAX)
           _in.cmd = CMD_MOVE
         EndIf
       Case 51,52   ' 3,4 - body offset
-        If R.running = 2 Then
+        If R_running = 2 Then
           Inc _in.bo_y, Choice(ch = 51, -5, 5)
           _in.bo_y = MIN(MAX(_in.bo_y, 0), BODY_Y_OFFS_MAX)
           _in.cmd = CMD_BODY
         EndIf
       Case 53,54   ' 5,6 - leg lift height
-        If R.running = 2 Then
+        If R_running = 2 Then
           Inc _in.lh, Choice(ch = 53, -5, 5)
           _in.lh = MIN(MAX(_in.lh, LEG_LIFT_MIN), LEG_LIFT_MAX)
           _in.cmd = CMD_BODY
         EndIf
 
       Case 128,129,117,106 ' up,down (u,j) - z travel length
-        If R.running = 2 Then
+        If R_running = 2 Then
           If ch = 117 Then ch = 128
           Inc _in.tl_z, Choice(ch = 128, -10, 10)
           v1 = TRAVEL_X_Z_LIM(2)
@@ -107,7 +110,7 @@ Function ctrlByKeyboard(_in As inputT) As Integer
           _in.cmd = CMD_MOVE
         EndIf
       Case 130,131,105,107 ' left,right (i,k) - x travel length
-        If R.running = 2 Then
+        If R_running = 2 Then
           If ch = 105 Then ch = 130
           Inc _in.tl_x, Choice(ch = 130, -5, 5)
           v1 = TRAVEL_X_Z_LIM(0)
@@ -115,7 +118,7 @@ Function ctrlByKeyboard(_in As inputT) As Integer
           _in.cmd = CMD_MOVE
         EndIf
       Case 127,137,111,108 ' del,pg-down (o,l) - y travel rotation
-        If R.running = 2 Then
+        If R_running = 2 Then
           If ch = 111 Then ch = 127
           Inc _in.tr_y, Choice(ch = 127, -5, 5)
           v1 = TRAV_ROT_Y_LIM
@@ -124,59 +127,59 @@ Function ctrlByKeyboard(_in As inputT) As Integer
         EndIf
 
       Case 113,97   ' q,a - z body (lean forward/backward)
-        If R.running = 2 Then
+        If R_running = 2 Then
           Inc _in.ps_z, Choice(ch = 113, 5, -5)
           v1 = BODY_X_Z_POS_LIM(2)
           _in.ps_z = MIN(MAX(_in.ps_z, -v1), v1)
           _in.cmd = CMD_BODY
         EndIf
       Case 119,115  ' w,s - z body (rotate) -> pitch
-        If R.running = 2 Then
+        If R_running = 2 Then
           Inc _in.pr_z, Choice(ch = 119, -5, 5)
           v1 = BODY_XYZ_ROT_LIM(2)
           _in.pr_z = MIN(MAX(_in.pr_z, -v1), v1)
           _in.cmd = CMD_BODY
         EndIf
       Case 101,100  ' e,d - x body (lean sideways)
-        If R.running = 2 Then
+        If R_running = 2 Then
           Inc _in.ps_x, Choice(ch = 101, -5, 5)
           v1 = BODY_X_Z_POS_LIM(0)
           _in.ps_x = MIN(MAX(_in.ps_x, -v1), v1)
           _in.cmd = CMD_BODY
         EndIf
       Case 114,102  ' r,f - x body (rotate) -> roll
-        If R.running = 2 Then
+        If R_running = 2 Then
           Inc _in.pr_x, Choice(ch = 114, -5, 5)
           v1 = BODY_XYZ_ROT_LIM(0)
           _in.pr_x = MIN(MAX(_in.pr_x, -v1), v1)
           _in.cmd = CMD_BODY
         EndIf
       Case 132,136  ' ins,pg_up - y body (rotate) -> yaw
-        If R.running = 2 Then
+        If R_running = 2 Then
           Inc _in.pr_y, Choice(ch = 132, -5, 5)
           v1 = BODY_XYZ_ROT_LIM(1)
           _in.pr_y = MIN(MAX(_in.pr_y, -v1), v1)
           _in.cmd = CMD_BODY
         EndIf
       Case 134     ' reset body position
-        If R.running = 2 Then
+        If R_running = 2 Then
           _resetInput _in
           _in.cmd = CMD_BODY
         EndIf
 
       Case 135,109 ' end (m) - stop all motion
-        If R.running = 2 Then
+        If R_running = 2 Then
           _in.tl_x = 0 : _in.tl_z = 0 : _in.tr_y = 0
           _in.cmd = CMD_STOP
         EndIf
       Case 45      ' `-` - stop turning
-        If R.running = 2 Then
+        If R_running = 2 Then
           _in.tr_y = 0
           _in.cmd = CMD_MOVE
         EndIf
 
       Case 150     ' F6  - Trigger ToF calibration
-        If USE_TOF Then R.doToFCalib
+        If USE_TOF Then R_doToFCalib
 
       Case 152     ' F8  - Toggle ToF on/off
         If USE_TOF Then
@@ -188,7 +191,7 @@ Function ctrlByKeyboard(_in As inputT) As Integer
       Case 156     ' F12 - Toggle power up/down
         _resetInput _in
         ' Note: set new running state only for client mode
-        If USE_INPUT = 0 Then R.running = Choice(R.running = 2, 1, 2)
+        If USE_INPUT = 0 Then R_running = Choice(R_running = 2, 1, 2)
         _in.cmd = CMD_POWER
       Case 27      ' ESC, handled outside
       Case Else
@@ -223,7 +226,7 @@ Function ctrlByGamepad(_in As inputT) As Integer
     If gpad.data(6) And &H0002 Then 'Start/Options
       ' Toggle power up/down
       _resetInput _in
-      R.running = Choice(R.running = 2, 1, 2)
+      R_running = Choice(R_running = 2, 1, 2)
       _in.cmd = CMD_POWER
       Exit Function
     EndIf
@@ -280,10 +283,10 @@ Function ctrlByGamepad(_in As inputT) As Integer
     EndIf
     If gpad.data(6) And &H0400 Then 'Y/Triangle
       ' Log state info
-      R.logStateInfo
+      R_logStateInfo
     EndIf
 
-    If R.running = 2 Then
+    If R_running = 2 Then
       ' Check if joystick data has changed
       For i=0 To 5
         changed(i) = Abs(gpad.data(i) -_data(i)) > 2

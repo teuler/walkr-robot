@@ -15,7 +15,10 @@ sys.path.insert(
 
 import pytest
 
-from walkr_bringup.protocol import N_SERVOS, parse_packet, position_to_angle_rad
+from walkr_bringup.protocol import (
+    N_SERVOS, current_to_rgb, packet_type, parse_pos_packet, parse_pow_packet,
+    position_to_angle_rad,
+)
 from walkr_bringup.robot_params import build_servo_table, load_robot_params
 
 PARAMS_YAML = (
@@ -25,13 +28,13 @@ PARAMS_YAML = (
 
 # Example packet provided by the user for the robot at rest.
 EXAMPLE_PACKET = (
-    b"P2993452,2048,1752,2303,2047,1752,2303,2048,1752,2303,2048,1752,2303,"
+    b"SRVP2993452,2048,1752,2303,2047,1752,2303,2048,1752,2303,2048,1752,2303,"
     b"2047,1752,2303,2048,1752,2303,350"
 )
 
 
-def test_parse_packet_example():
-    parsed = parse_packet(EXAMPLE_PACKET)
+def test_parse_pos_packet_example():
+    parsed = parse_pos_packet(EXAMPLE_PACKET)
     assert parsed is not None
     t_ms, positions, dt_move_ms = parsed
     assert t_ms == 2993452
@@ -46,13 +49,61 @@ def test_parse_packet_example():
     "data",
     [
         b"X2993452,2048,350",  # wrong leading char
-        b"P2993452,2048",  # too few fields
-        b"P2993452," + b",".join([b"2048"] * 18) + b",abc",  # non-integer
+        b"P2993452," + b",".join([b"2048"] * 18) + b",350",  # old "P" type ID
+        b"SPO2993452," + b",".join([b"2048"] * 18) + b",350",  # old "SPO" type ID
+        b"SRVP2993452,2048",  # too few fields
+        b"SRVP2993452," + b",".join([b"2048"] * 18) + b",abc",  # non-integer
         b"\xff\xfe not ascii",
     ],
 )
-def test_parse_packet_malformed(data):
-    assert parse_packet(data) is None
+def test_parse_pos_packet_malformed(data):
+    assert parse_pos_packet(data) is None
+
+
+# Status packet: servo i reports 7.4 V, (100 + i) mA and (30 + i) deg C
+EXAMPLE_POW_PACKET = b"SRVS2993500," + b",".join(
+    f"74,{100 + i},{30 + i}".encode() for i in range(N_SERVOS)
+)
+
+
+def test_packet_type():
+    assert packet_type(EXAMPLE_PACKET) == "SRVP"
+    assert packet_type(EXAMPLE_POW_PACKET) == "SRVS"
+    assert packet_type(b"\xff\xfe not ascii") is None
+
+
+def test_parse_pow_packet_example():
+    parsed = parse_pow_packet(EXAMPLE_POW_PACKET)
+    assert parsed is not None
+    t_ms, voltages_v, currents_a, temperatures_c = parsed
+    assert t_ms == 2993500
+    assert len(voltages_v) == len(currents_a) == len(temperatures_c) == N_SERVOS
+    assert voltages_v[0] == pytest.approx(7.4)
+    assert currents_a[0] == pytest.approx(0.100)
+    assert currents_a[17] == pytest.approx(0.117)
+    assert temperatures_c[0] == pytest.approx(30.0)
+    assert temperatures_c[17] == pytest.approx(47.0)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        EXAMPLE_PACKET,  # position packet, not status
+        b"SUV2993500," + b",".join([b"74,100"] * 18),  # old "SUV" type ID/format
+        b"SRVS2993500," + b",".join([b"74,100"] * 18),  # no temperatures
+        b"SRVS2993500," + b",".join([b"74,100,30"] * 17),  # too few fields
+        b"SRVS2993500," + b",".join([b"74,100,30"] * 18) + b",1",  # too many fields
+        b"SRVS2993500," + b",".join([b"74,100,abc"] * 18),  # non-integer
+    ],
+)
+def test_parse_pow_packet_malformed(data):
+    assert parse_pow_packet(data) is None
+
+
+def test_current_to_rgb_scale():
+    assert current_to_rgb(0.0, 1.0) == (0.0, 1.0, 0.0)  # green
+    assert current_to_rgb(0.5, 1.0) == (1.0, 1.0, 0.0)  # yellow
+    assert current_to_rgb(2.0, 1.0) == (1.0, 0.0, 0.0)  # red, clipped
 
 
 def test_position_to_angle_rad_zero_position_is_zero_angle():
@@ -96,7 +147,7 @@ def test_full_example_packet_decodes_to_expected_joint_angles():
     zero = params["servo_zero_position"]
     resolution = params["servo_resolution"]
 
-    _t_ms, positions, dt_move_ms = parse_packet(EXAMPLE_PACKET)
+    _t_ms, positions, dt_move_ms = parse_pos_packet(EXAMPLE_PACKET)
     assert dt_move_ms == 350
 
     angles_deg = [

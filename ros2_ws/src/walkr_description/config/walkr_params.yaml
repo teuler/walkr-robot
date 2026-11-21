@@ -14,12 +14,12 @@ leg_n: 6
 
 # hpx_srv.bas: COX_LEN, FEM_LEN, TIB_LEN
 segment_length_mm:
-  coxa: 48
-  femur: 47
-  tibia: 84
+  coxa: 40
+  femur: 80
+  tibia: 115
 
 # hpx_srv.bas: BODY_R, BODY_COX_ANG
-body_radius_mm: 60
+body_radius_mm: 70
 body_coxa_angle_step_deg: 60  # leg i sits at i * body_coxa_angle_step_deg
 
 # hpx_srv.bas: COX_OFF_ANG(LEG_N-1) -- Data 0, 60,120,180,240,300

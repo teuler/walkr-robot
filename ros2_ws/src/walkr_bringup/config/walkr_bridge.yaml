@@ -5,3 +5,9 @@ udp_joint_bridge:
   ros__parameters:
     udp_port: 5005
     publish_rate_hz: 50.0
+    # Current [A] at which a servo's RViz marker turns fully red
+    # (green = 0 A, yellow = half of it)
+    current_max_a: 0.015
+    # How long [s] the RViz power markers stay visible without a new
+    # "SRVS" packet
+    power_marker_lifetime_s: 2.0

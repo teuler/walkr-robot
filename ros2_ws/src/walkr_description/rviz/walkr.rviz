@@ -24,10 +24,19 @@ Visualization Manager:
     - Class: rviz_default_plugins/TF
       Name: TF
       Enabled: true
-      Show Names: true
+      Show Names: false
       Show Axes: true
       Show Arrows: false
       Marker Scale: 0.1
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Servo power
+      Enabled: true
+      Topic:
+        Value: /servo_power_markers
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
   Global Options:
     Fixed Frame: base_link
     Background Color: 48; 48; 48

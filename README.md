@@ -12,11 +12,12 @@ move stream into a 3D visualization in RViz.
 
 ### How it works
 
-For every move, the firmware broadcasts one UDP packet
-(`R._executeMove` in `hpx_srv.bas`):
+The firmware sends two kinds of UDP packets, identified by a 4-letter type
+ID. For every move, a servo position packet (`R__sendServoPosUDP` in
+`hpx_srv.bas`):
 
 ```
-P<t_ms>,<pos_0>,<pos_1>,...,<pos_17>,<dt_move_ms>
+SRVP<t_ms>,<pos_0>,<pos_1>,...,<pos_17>,<dt_move_ms>
 ```
 
 - `t_ms`: microcontroller time (ms) when the move was computed
@@ -24,19 +25,43 @@ P<t_ms>,<pos_0>,<pos_1>,...,<pos_17>,<dt_move_ms>
   (0..4095, 2048 = 0 degrees), in servo-ID order (servo 1 = `pos_0`, etc.)
 - `dt_move_ms`: how long the move is meant to take
 
+and a servo status packet (`R__sendServoPowUDP`):
+
+```
+SRVS<t_ms>,<U_0>,<I_0>,<T_0>,<U_1>,<I_1>,<T_1>,...,<U_17>,<I_17>,<T_17>
+```
+
+- `U_i`: supply voltage at servo `i` in V*10 (e.g. `74` = 7.4 V)
+- `I_i`: current drawn by servo `i` in mA
+- `T_i`: temperature of servo `i` in °C
+
 `udp_receiver.py` at the repo root is a minimal standalone listener useful
 for sanity-checking the raw traffic without ROS 2.
 
-The ROS 2 side has two packages:
+The ROS 2 side has three packages:
 
 - **`walkr_description`**: the robot's URDF (built from primitive shapes,
   no CAD meshes yet) and an RViz config.
+- **`walkr_interfaces`**: the `ServoPower` message (per-servo joint name,
+  voltage [V], current [A] and temperature [°C]).
 - **`walkr_bringup`**: `udp_joint_bridge`, an rclpy node that receives the
-  UDP packets, converts raw servo positions to joint angles, linearly
-  interpolates between the previous and new targets over `dt_move_ms`
-  (since the firmware sends only the end target, not intermediate
-  positions), and publishes `sensor_msgs/JointState` for
-  `robot_state_publisher`/RViz.
+  UDP packets and
+  - for `SRVP`: converts raw servo positions to joint angles, linearly
+    interpolates between the previous and new targets over `dt_move_ms`
+    (since the firmware sends only the end target, not intermediate
+    positions), and publishes `sensor_msgs/JointState` for
+    `robot_state_publisher`/RViz;
+  - for `SRVS`: publishes `walkr_interfaces/ServoPower` on `/servo_power`
+    (for plotting) and a `MarkerArray` on `/servo_power_markers`, shown in
+    RViz as a sphere at each joint colored by current (green = 0 A, red =
+    `current_max_a` in `walkr_bridge.yaml`; grey = 0 V, no valid data) plus
+    a label with the joint name, voltage, current and temperature.
+
+To plot voltages, currents and temperatures over time, use PlotJuggler (Streaming →
+"ROS2 Topic Subscriber" → `/servo_power`) or `rqt_plot`. For Lyrical, the
+PlotJuggler ROS 2 plugin currently has to be built from source
+([plotjuggler-ros-plugins](https://github.com/PlotJuggler/plotjuggler-ros-plugins),
+cloned into `ros2_ws/src`).
 
 ### Single source of truth for robot dimensions
 
@@ -101,6 +126,7 @@ ros2 launch walkr_bringup walkr_visualize.launch.py
 packets (arriving at the Windows host's LAN IP) reach the bridge node
 inside WSL2:
 ```powershell
+cd f:\Git\walkr-robot\
 uv run .\udp_wsl_relay.py
 ```
 This binds the same port as the firmware's `UDP_IP$`/`UDP_PORT` on
