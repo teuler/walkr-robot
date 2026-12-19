@@ -1,4 +1,4 @@
-' hexapod-server extended v0.3.09
+' hexapod-server extended v0.3.10
 ' -------------------------------
 ' Makes the robot move and walk, monitors servo load and voltage.
 ' ...
@@ -28,6 +28,13 @@
 ' v0.3.08 (2026-10-31)
 ' - Change robot dimensions from hexabot to current walkr design
 ' - Removed /* .. */ comments within functions and subroutines
+' v0.3.10 (2026-11-28)
+' - Switching to v8 beta 5 with THREADs
+' - When powered, a thread is getting temperature, voltage, and current from
+'   all servos. To keep the time when the servo bus is occupied as short as
+'   possible - not to delay motions - only subsets of servos are addressed
+'   in each round of the thread's loop. Voltage and temperature are updates
+'   every 45 s; current every 0.3 s
 '
 ' Options:
 '   OPTION COLORCODE ON
@@ -78,7 +85,7 @@ Main:
   Dim Integer USE_TERMINAL = 0
   Dim Integer USE_INPUT    = 1 ' 0=none (client), 1=keyboard, 2=gamepad
   Dim Integer USE_UDP      = 1 ' 1=send state data via WiFi
-  Dim Integer USE_CALIB    = 1
+  Dim Integer USE_CALIB    = 0
 
   ' Control variables
   Dim Integer t_loop, ch, res
@@ -228,6 +235,11 @@ Start:
   Const DEB_COM                 = &H40
   Const DEB_MOV                 = &H80
   Dim integer DEBUG             = 0
+
+  ' Thread ID of servo state task
+  Const THR_SERVO               = 1
+  Const LCK_ST_ACCESS           = 1
+  Const THR_SERVO_WAIT_MS       = 50
 
   ' Gait generator (GGN) states
   Const GGN_IDLE                = 0
@@ -390,7 +402,6 @@ Start:
   Const SRV_GET_POS_TOUT_MS     = 5     ' 50
   Const SRV_OVERSHOOT_F         = 1.3
   Const SRV_ACC                 = 30    ' 0
-  Const SRV_TICK_RATE_MS        = 50   ' Callback interval during move
 
   ' Definitions for `R_getServoState()`
   Const SRV_STATE_POS           = &H01  ' only position
@@ -503,7 +514,7 @@ Sub R_Init
   Dim Float srv_pCurr(SRV_N-1), srv_tMoveEnd, srv_dtLastMove
   Dim Float srv_pLastTrg(SRV_N-1)
   Dim Integer srv_speed(SRV_N-1)
-  Dim Integer srv_cbTick
+ 'Dim Integer srv_cbTick
 
   ' Populate servo list and initialize servos
   Dim ST_srv(SRV_N -1) As STServoT
@@ -564,43 +575,59 @@ End Sub
 Sub R_Power _on
   ' Powers the robot up if `_on` is true, otherwise goes into resting
   Local integer n = 0
-  If _on Then
-    If R_running = 1 Then
-      ' Startup sequence ...
-      Print "Powering up ..."
-      R_resetGait
-      R_resetInput
-      R_resetGaitGen
-      Pause 500
-      R_inputBody BODY_Y_OFFS_DEFAULT, LEG_LIFT_DEFAULT
-      R_inputWalk 0,0,0, DELAY_SPEED_DEFAULT
-      R_inputToResting
-      R_switchGaitGen 1
-      R_running = 2
-     'R_RGB_LED RGB_I_PULSE, ,,, 1
-      Print "| Done"
-      Exit Sub
-    EndIf
-  Else
-    If R_running = 2 Then
-      ' Powering down sequence ...
-      R_inputToResting
-      Print "Powering down ";
-      Do
-        R_spinGaitGen
-        Print ".";
-        Pause 200
-        Inc n, Choice(R__areFeetDown(), 1, 0)
-      Loop Until n > 10
-      Print
-      R_switchGaitGen 0
-      Pause 500
-      R_servosOff
-      R_running = 1
-     'R_RGB_LED RGB_I_PULSE, ,,, 1
-      Print "| Done"
-      Exit Sub
-    EndIf
+  If _on And R_running = 1 Then
+    ' Startup sequence ...
+    Print "Powering up ..."
+
+    ' Reset input and gait generator
+    R_resetGait
+    R_resetInput
+    R_resetGaitGen
+    Pause 500
+
+    ' Set input parameters to default
+    R_inputBody BODY_Y_OFFS_DEFAULT, LEG_LIFT_DEFAULT
+    R_inputWalk 0,0,0, DELAY_SPEED_DEFAULT
+    R_inputToResting
+
+    ' Turn gait generator on
+    R_switchGaitGen 1
+    R_running = 2
+
+    ' Start thread that monitors servos
+    Thread Start THR_SERVO SIZE 16 LOCALS 42, R__taskServoState
+
+   'R_RGB_LED RGB_I_PULSE, ,,, 1
+    Print "| Done"
+    Exit Sub
+  EndIf
+
+  If Not(_on) And R_running = 2 Then
+    ' Powering down sequence ...
+    Print "Powering down ";
+
+    ' Set input parameters to resting and wait servos to settle
+    R_inputToResting
+    Do
+      R_spinGaitGen
+      Print ".";
+      Pause 200
+      Inc n, Choice(R__areFeetDown(), 1, 0)
+    Loop Until n > 10
+    Print
+
+    ' Wait for servo monitoring thread to end
+    R_running = 1
+    Thread Wait THR_SERVO
+
+    ' Turn gate generator and servos off
+     R_switchGaitGen 0
+    Pause 500
+    R_servosOff
+
+   'R_RGB_LED RGB_I_PULSE, ,,, 1
+    Print "| Done"
+    Exit Sub
   EndIf
 End Sub
 
@@ -693,6 +720,28 @@ End Sub
 ' Communication w/ client
 ' ---------------------------------------------------------------------------
 ' ...
+
+' ===========================================================================
+' Status data via UDP
+' ---------------------------------------------------------------------------
+Sub R__sendServoPosUDP
+  Local String s$ = "SRVP" +Str$(Int(Timer))
+  Local Integer j
+  For j=0 To SRV_N -1 : Cat s$, "," +Str$(Int(ggn_srvPos(j))) : Next
+  Cat s$, "," +Str$(Int(ggn_dtMov))
+  WEB UDP Send UDP_IP$, UDP_PORT, s$
+End Sub
+
+
+Sub R__sendServoPowUDP
+  Local String s$ = "SRVS" +Str$(Int(Timer))
+  Local Integer j
+  For j=0 To SRV_N -1
+    Cat s$, "," +Str$(Int(ST_srv(j).U_V *10)) +"," +Str$(Int(ST_srv(j).I_mA))
+    Cat s$, "," +Str$(Int(ST_srv(j).T_deg))
+  Next
+  WEB UDP Send UDP_IP$, UDP_PORT, s$
+End Sub
 
 ' ===========================================================================
 ' Walk engine
@@ -967,41 +1016,17 @@ Sub R__executeMove
   ggn_state = GGN_COMPUTE
 
   ' If Webmite and UDP is selected, send target servo position info
-  Local Float tt = Timer
+ 'Local Float tt = Timer
   If USE_UDP Then
     R__sendServoPosUDP
     R__sendServoPowUDP
   EndIf
-  tt = Timer -tt : Print tt
+ 'tt = Timer -tt : Print tt
 
   If Not(DEBUG And DEB_VERB) Then Exit Sub
   Print "# _dtMoveLate=";ggn_dtMoveLate;" dtPrevMov=";ggn_dtPrevMov
   _t = Timer -_t : Print "# ";Str$(_t,3,1);"ms]"
 End Sub
-
-' ---------------------------------------------------------------------------
-' Status messages via UDP
-'
-' - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-Sub R__sendServoPosUDP
-  Local String s$ = "SRVP" +Str$(Int(Timer))
-  Local Integer j
-  For j=0 To SRV_N -1 : Cat s$, "," +Str$(Int(ggn_srvPos(j))) : Next
-  Cat s$, "," +Str$(Int(ggn_dtMov))
-  WEB UDP Send UDP_IP$, UDP_PORT, s$
-End Sub
-
-
-Sub R__sendServoPowUDP
-  Local String s$ = "SRVS" +Str$(Int(Timer))
-  Local Integer j
-  For j=0 To SRV_N -1
-    Cat s$, "," +Str$(Int(ST_srv(j).U_V *10)) +"," +Str$(Int(ST_srv(j).I_mA))
-    Cat s$, "," +Str$(Int(ST_srv(j).T_deg))
-  Next
-  WEB UDP Send UDP_IP$, UDP_PORT, s$
-End Sub
-
 
 ' - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 Function R__areFeetDown()
@@ -1376,8 +1401,8 @@ Sub R__moveAllServos p(), dur_ms%, read_pos_first%
   Local Float dt_move
 
   ' Inactivate timer interrupt
-  SetTick 0,0,1
-  srv_cbTick = 0
+ 'SetTick 0,0,1
+ 'srv_cbTick = 0
 
   ' Read positions from servos, if requested
   If read_pos_first% Then R_getAllServoPos srv_pCurr()
@@ -1414,39 +1439,21 @@ Sub R__moveAllServos p(), dur_ms%, read_pos_first%
     Cat d$, Chr$(srv_speed(i) And &HFF) +Chr$((srv_speed(i) >> 8) And &HFF)
     Cat params$, d$
   Next
+  Thread Lock LCK_ST_ACCESS
   ST_sendPacket ST_BROADCAST_ID, ST_INST_SYNC_WRITE, params$
+  Thread Unlock LCK_ST_ACCESS
   srv_tMoveEnd = Timer +dt_move
 
   ' Start interrupt routine
- 'SetTick dt_step, R__cbServo, 1
-  SetTick SRV_TICK_RATE_MS, R__cbServo, 1
+ 'SetTick SRV_TICK_RATE_MS, R__cbServo, 1
   If DEBUG And DEB_SRV Then _t = Timer -_t : Print "# ";Str$(_t,3,1);"ms]"
-End Sub
-
-
-Sub R__cbServo
-  ' INTERNAL: Timer callback to track servo motion after initiating a move
-  ' using `_moveAllServos`.
-  Static Integer nSrv = 6
-  Static Integer iSrv(nSrv -1) = (12, 15, 18, 11, 14, 17)
-  Local Float dt
-  Local Integer j, p
-  Inc srv_cbTick, 1
-
- 'dt = Timer
-  For j=0 To nSrv -1
-    p = iSrv(j)
-    ST_srv(p -1).U_V = ST_getVoltage(p)
-    ST_srv(p -1).I_mA = ST_getCurrent(p)
-  Next
- 'dt = Timer -dt : Print "dt=";Str$(dt,0,3)
 End Sub
 
 
 Sub R__moveCheck pTrg(), inDeg%
   ' Log results of last move (precision, timing)
   Local Float dp(SRV_N -1)
-  R_getAllServoPos srv_pCurr(), SRV_GET_POS_TOUT_MS, 4
+  R_getAllServoPos srv_pCurr(), SRV_GET_POS_TOUT_MS, 18
   Math Scale pTrg(), 1, dp()
   Math C_Sub dp(), srv_pCurr(), dp()
   If inDeg% Then
@@ -1473,11 +1480,13 @@ Function R_waitForServos(t_end_ms, timeout_ms%) As Integer
   If tRem > 0 Then Pause tRem
 
   ' Confirm with each servo that it has actually stopped
+  Thread Lock LCK_ST_ACCESS
   For i=0 To SRV_N -1
     ST_waitForStop ST_srv(i).ID, MAX(timeout_ms% -(Timer -t_end_ms), 0)
     If ST_isMoving(ST_srv(i).ID) = 1 Then Exit Function
     If Timer -t_end_ms > timeout_ms% Then Exit Function
   Next
+  Thread Unlock LCK_ST_ACCESS
   R_waitForServos = 1
 End Function
 
@@ -1489,13 +1498,33 @@ Sub R_servosOff
   Print "All servos stopped."
 End Sub
 
+' ---------------------------------------------------------------------------
+' Thread that monitors the servos
+' - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+Sub R__taskServoState
+  ' Get temperature and voltage of on servo every 5th round (=every 45 s)
+  ' otherwise get current of 3 servos per call (=each every 0.3 s)
+  Static Integer iCount, iUT = 1, doUT, iI = 1, nIGrp = 3, j
+  Do
+    ' Request lock for servo access and get selected servo states
+    doUT = Not(iCount Mod 5)
+    Thread Lock LCK_ST_ACCESS
+    If doUT Then
+      ST_getUIT iUT, &H5, ST_srv(iUT-1).U_V,, ST_srv(iUT-1).T_deg
+    Else
+      For j=0 To nIGrp -1 : ST_getUIT iI+j, &H2,, ST_srv(iI+j-1).I_mA : Next
+    EndIf
+    Thread Unlock LCK_ST_ACCESS
 
-Sub R_emergency_stop
-  ' Emergency stop - can also be called after the program has ended, e.g.,
-  ' via a function key, to make sure servos are off
-  ST_open PIN_ST_RX, PIN_ST_TX, SRV_PORT$, SRV_FILE_NUM
-  R_servosOff
-  ST_close
+    ' Forward servo counters
+    If doUT Then
+      If iUT = SRV_N Then iUT = 1 Else Inc iUT
+    Else
+      Inc iI, nIGrp : If iI > SRV_N Then iI = 1
+    EndIf
+    Inc iCount
+    Pause THR_SERVO_WAIT_MS
+  Loop While R_running = 2
 End Sub
 
 ' ---------------------------------------------------------------------------
@@ -1506,6 +1535,7 @@ Sub R_getServoState _srv As STServoT, state%
   ' Bit pattern in `state%` defines what gets updated
   Local String d$ Length 8
   Local Integer id = _srv.ID, raw, corr
+
   If state% And SRV_STATE_POS Then
     raw = ST_getPos(id)
     If raw < 0 Then

@@ -134,6 +134,15 @@ Windows and forwards every packet on to WSL2's current internal IP (looked
 up automatically each time it starts, since that IP changes across
 reboots). Leave it running alongside the WSL launch.
 
+The relay also opens a **servo status window** (`servo_status_view.py`,
+Dear PyGui) that works without ROS 2: for current, voltage and temperature
+one panel each, with one row per servo showing its latest value and a
+heatmap of the last 60 s (newest on the left). Values are held until
+their next update (the firmware may leave a field empty when it has no
+new reading) and grayed out after 2 s without one (`--stale-s`). Color
+ranges are set in `QUANTITIES` in `servo_status_view.py`. Closing the
+window stops the relay; use `--no-gui` to run the relay alone.
+
 Note: the script targets `Ubuntu-26.04` by default (see
 `DEFAULT_WSL_DISTRO` in `udp_wsl_relay.py`), **not** whatever `wsl
 --status` reports as your default distro — on a machine with Docker

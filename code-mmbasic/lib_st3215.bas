@@ -167,6 +167,22 @@ Function ST_getTemp(id%) As Integer
   ST_getTemp = Peek(Var d$, 1)
 End Function
 
+Sub ST_getUIT id%, _flag, _U, _I, _T
+  Local String d$ Length 8
+  If _flag And &H01 Then
+    d$ = ST_readReg$(id%, ST_ADDR_PRESENT_VOLT, 1)
+    If Len(d$) > 0 And ST_lastError = 0 Then _U = Peek(Var d$, 1) *0.1
+  EndIf 
+  If _flag And &H02 Then
+    d$ = ST_readReg$(id%, ST_ADDR_PRESENT_CURR_L, 1)
+    If Len(d$) > 0 And ST_lastError = 0 Then _I = Peek(Var d$, 1) *6.5
+  EndIf
+  If _flag And &H04 Then
+    d$ = ST_readReg$(id%, ST_ADDR_PRESENT_TEMP, 1)
+    If Len(d$) > 0 And ST_lastError = 0 Then _T = Peek(Var d$, 1)
+  EndIf  
+End Sub  
+
 Function ST_getLoad(id%) As Integer
   Local String d$ Length 8
   Local Integer v
@@ -293,12 +309,27 @@ Function ST_readReg$(id%, addr%, nBytes%)
   ST_lastOk = 0
   ST_lastError = 0
   ST_sendPacket id%, ST_INST_READ, Chr$(addr%) +Chr$(nBytes%)
-  pkt$ = ST_rxPacketFor$(id%, ST_TIMEOUT_MS )
+  pkt$ = ST_rxPacketFor$(id%, ST_TIMEOUT_MS)
   If Len(pkt$) = 0 Then ST_readReg$ = "" : Exit Function
   ST_lastError = Peek(Var pkt$, 3)
   ST_lastOk = 1
   ST_readReg$ = Mid$(pkt$, 4, nBytes%)
 End Function
+
+/*
+Function ST_readRegByte(id%, addr%)
+  ' Read a single byte from register at address `addr%` of servo `id%`
+  Local String pkt$
+  ST_lastOk = 0
+  ST_lastError = 0
+  ST_sendPacket id%, ST_INST_READ, Chr$(addr%) +"\&01"
+  pkt$ = ST_rxPacketFor$(id%, ST_TIMEOUT_MS)
+  If Len(pkt$) = 0 Then ST_readRegByte = 0 : Exit Function
+  ST_lastError = Peek(Var pkt$, 3)
+  ST_lastOk = 1
+  ST_readRegByte = Peek(Var pkt$, 5) 'Mid$(pkt$, 4, 1)
+End Function
+*/
 
 Function ST_writeReg(id%, addr%, payload$) As Integer
   ' Write to register at address `addr%` of servo `id%`
@@ -343,6 +374,20 @@ Sub ST_sendPacket id%, inst%, params$
   Print #(ST_fnbr), cmd$ +params$ +Chr$(chk);
 End Sub
 
+/*
+Function ST_readBytes$(n%, timeout_ms%)
+  ' Read exactly n bytes from the port, or fewer if `timeout_ms` expires
+  Local String buf$ = "", chunk$
+  Local Integer t0 = Timer, nBuf = 0, nChu
+  Do While nBuf < n%
+    chunk$ = Input$(n% -nBuf, ST_fnbr)
+    nChu = Len(chunk$)
+    If nChu > 0 Then Cat buf$, chunk$ : Inc nBuf, nChu : EndIf
+    If Timer -t0 > timeout_ms% Then Exit Do
+  Loop
+  ST_readBytes$ = buf$
+End Function
+*/
 Function ST_readBytes$(n%, timeout_ms%)
   ' Read exactly n bytes from the port, or fewer if `timeout_ms` expires
   Local String buf$ = "", chunk$

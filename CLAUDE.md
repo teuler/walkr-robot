@@ -28,13 +28,23 @@ Robot (192.168.178.164) → Windows host (192.168.178.38, `UDP_IP$` in
 `uv run .\udp_wsl_relay.py`) → WSL2 IP → `udp_joint_bridge` node.
 WSL2 does not receive inbound LAN UDP on its own, hence the relay.
 
+The relay also shows `SRVS` data in a Dear PyGui window
+(`servo_status_view.py`; `--no-gui` to disable): per quantity (I, U, T)
+one heatmap row per servo, newest column on the left (user's choice),
+fixed time steps (`TICK_S`), values held until updated and grayed out
+after `--stale-s` (2 s). Network thread forwards first, then feeds the
+thread-safe `ServoStatusStore`; the GUI runs in the main thread. Dear
+PyGui textures are drawn at native size (no scaling) to avoid blur.
+
 Message types (4-letter ID directly followed by the timestamp, all ints,
 servo-ID order):
 - `SRVP<t_ms>,<pos_0>..<pos_17>,<dt_move_ms>`: raw servo positions
   (0..4095, 2048 = 0°); sent per move (`R__sendServoPosUDP`).
 - `SRVS<t_ms>,<U_0>,<I_0>,<T_0>,..,<U_17>,<I_17>,<T_17>`: servo status,
   per servo a triplet of voltage in V×10, current in mA and temperature
-  in °C (`R__sendServoPowUDP`); 1 + 54 fields.
+  in °C (`R__sendServoPowUDP`); 1 + 54 fields. Values are read at
+  different rates (T slowest, I fastest); the firmware is meant to leave a
+  field empty when it has no new reading (the user implements this).
 - Obsolete IDs: `P` (positions), then `SPO`/`SUV` (= `SRVP`/`SRVS`
   without temperature). The PC-side code rejects them.
 
@@ -85,5 +95,7 @@ not powered.
 
 - Servos of legs 0–2 reported 0 V in `SUV` packets; firmware may not read
   `ST_srv(j).U_V` for them.
+- `protocol.py` (ROS bridge) rejects `SRVS` packets with empty fields;
+  it needs to hold values like `ServoStatusStore` does.
 - Not yet done: diagnostics (low-voltage / over-current warnings for
   `rqt_robot_monitor`).

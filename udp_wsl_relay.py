@@ -12,7 +12,11 @@ Run this on Windows (not inside WSL) alongside `ros2 launch walkr_bringup
 walkr_visualize.launch.py` in WSL.
 
 Usage:
-    python udp_wsl_relay.py [port] [--wsl-distro NAME]
+    python udp_wsl_relay.py [port] [--wsl-distro NAME] [--no-gui] [--stale-s S]
+
+Unless `--no-gui` is given, a window (`servo_status_view.py`, Dear PyGui)
+shows the "SRVS" servo status values as live heatmaps; closing it stops
+the relay.
 
 Defaults to port 5005 and the `DEFAULT_WSL_DISTRO` below. The WSL2 IP is
 looked up automatically (via `wsl.exe`) at startup, since it changes across
@@ -31,13 +35,14 @@ identified by a 4-letter prefix directly followed by the timestamp:
         servo positions (raw ST3215, 0..4095) and move duration [ms]
     "SRVS" <t_ms> "," <U_0> "," <I_0> "," <T_0> ... "," <U_17> "," <I_17> "," <T_17>
         servo status: voltage [V*10], current [mA] and temperature [deg C]
-        per servo
+        per servo; an empty field means "no new value"
 Packets with an unknown type or the wrong number of fields are dropped.
 """
 import argparse
 import socket
 import subprocess
 import sys
+import threading
 from datetime import datetime
 
 DEFAULT_WSL_DISTRO = "Ubuntu-26.04"
@@ -82,10 +87,38 @@ def get_wsl_ip(distro: str) -> str:
     return ip
 
 
+def relay_loop(listen_sock: socket.socket, forward_sock: socket.socket,
+               wsl_ip: str, port: int, status_store=None) -> None:
+    """Forwards valid packets to WSL2 forever; "SRVS" packets are also fed
+    to `status_store` (if given) for the status window.
+    """
+    while True:
+        try:
+            data, addr = listen_sock.recvfrom(4096)
+        except OSError:
+            # Socket closed on shutdown
+            return
+        ts = datetime.now().strftime("%H:%M:%S")
+        msg_id, reason = classify_packet(data)
+        if msg_id is None:
+            print(f"[{ts}] {addr[0]}:{addr[1]} -> DROPPED ({reason}): {data[:40]!r}")
+            continue
+        # Forward first, so the status window can never delay the relay
+        forward_sock.sendto(data, (wsl_ip, port))
+        if msg_id == "SRVS" and status_store is not None:
+            status_store.update_from_packet(data)
+        print(f"[{ts}] {addr[0]}:{addr[1]} -> forwarded {msg_id} ({MSG_TYPES[msg_id][0]}, "
+              f"{len(data)} bytes) to {wsl_ip}:{port}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", nargs="?", type=int, default=5005)
     parser.add_argument("--wsl-distro", default=DEFAULT_WSL_DISTRO, help="WSL distro name")
+    parser.add_argument("--no-gui", action="store_true",
+                        help="relay only, without the servo status window")
+    parser.add_argument("--stale-s", type=float, default=2.0,
+                        help="gray out status values not updated for this long [s]")
     args = parser.parse_args()
 
     wsl_ip = get_wsl_ip(args.wsl_distro)
@@ -95,18 +128,22 @@ def main() -> None:
     listen_sock.bind(("0.0.0.0", args.port))
     forward_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
-    print("Waiting for packets ... (Ctrl+C to stop)")
     try:
-        while True:
-            data, addr = listen_sock.recvfrom(4096)
-            ts = datetime.now().strftime("%H:%M:%S")
-            msg_id, reason = classify_packet(data)
-            if msg_id is None:
-                print(f"[{ts}] {addr[0]}:{addr[1]} -> DROPPED ({reason}): {data[:40]!r}")
-                continue
-            forward_sock.sendto(data, (wsl_ip, args.port))
-            print(f"[{ts}] {addr[0]}:{addr[1]} -> forwarded {msg_id} ({MSG_TYPES[msg_id][0]}, "
-                  f"{len(data)} bytes) to {wsl_ip}:{args.port}")
+        if args.no_gui:
+            print("Waiting for packets ... (Ctrl+C to stop)")
+            relay_loop(listen_sock, forward_sock, wsl_ip, args.port)
+        else:
+            from servo_status_view import ServoStatusStore, ServoStatusViewer
+
+            store = ServoStatusStore()
+            threading.Thread(
+                target=relay_loop,
+                args=(listen_sock, forward_sock, wsl_ip, args.port, store),
+                daemon=True,
+            ).start()
+            print("Waiting for packets ... (close the status window to stop)")
+            ServoStatusViewer(store, stale_s=args.stale_s).run()
+            print("Status window closed, stopped.")
     except KeyboardInterrupt:
         print("\nStopped.")
     finally:

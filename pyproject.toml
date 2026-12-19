@@ -6,6 +6,8 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "bleak>=3.0.2",
+    "dearpygui>=2.3.1",
+    "numpy>=2.5.5",
     "pyserial>=3.5",
     "pyyaml>=6.0",
 ]
