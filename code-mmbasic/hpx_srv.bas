@@ -1,4 +1,4 @@
-' hexapod-server extended v0.3.10
+' hexapod-server extended v0.3.11
 ' -------------------------------
 ' Makes the robot move and walk, monitors servo load and voltage.
 ' ...
@@ -35,6 +35,10 @@
 '   possible - not to delay motions - only subsets of servos are addressed
 '   in each round of the thread's loop. Voltage and temperature are updates
 '   every 45 s; current every 0.3 s
+' v0.3.11 (2026-12-21)
+' - Switching to v8 beta 7
+'   Getting stack warnings with this beta; converting some ST_xxx functions
+'   into subroutines helped.
 '
 ' Options:
 '   OPTION COLORCODE ON
@@ -88,7 +92,7 @@ Main:
   Dim Integer USE_CALIB    = 0
 
   ' Control variables
-  Dim Integer t_loop, ch, res
+  Dim Integer t_loop, ch
   Dim Float t_term
   Dim String s$ Length 8
   If USE_INPUT > 0 Then
@@ -110,12 +114,13 @@ Main:
 
   ' Set LED pulse color
  'R_RGB_LED RGB_I_PULSE, ,,, 1
+  Print "| Stack free="; MM.Info(STACK FREE)
   Print "Ready."
 
   ' Main loop
   ' ---------
   If USE_TERMINAL Then _clr
-  Do While R_running > 0
+  Do
     t_loop = Timer
 
     ' Keep walk machine running and pulsing ...
@@ -157,23 +162,7 @@ Main:
         R_inputWalk inp.tl_x, inp.tl_z, inp.tr_y, inp.ds
       EndIf
     EndIf
-    If ch = 27 Then
-      ' Turn off input and gait generator, move all servos to 0 degrees
-      ' and exit loop
-      ' TODO: Needs to be done propper
-      If R_running = 2 Then
-        Print "Moving servos to resting positions ..."
-        R_inputToResting
-        R_switchGaitGen 0
-        Math Set 0, ggn_legAng()
-        ggn_dtMov = 1000
-        R__executeMove
-        res = R_waitForServos(Timer +ggn_dtMov, 2500)
-        Print "| "+Choice(res = 1, "Done.", "Time-out")
-      EndIf
-      R_running = 0
-      Exit Do
-    EndIf
+    If ch = 27 Then Exit Do
     /*
     ' TEMPORARY: Test of postures
     If ch = 112 Then
@@ -219,7 +208,7 @@ Start:
   ' Set data read pointer here
   StartR: Restore StartR
 
-  Const R_VERSION$              = "0.3.09"
+  Const R_VERSION$              = "0.3.11"
   Const R_NAME$                 = "walkr|server"
   Const R_CHIP$                 = RIGHT$(MM.Info(Device), 7)
   Option Platform R_NAME$
@@ -273,7 +262,7 @@ Start:
   ' Body-related definitions
   ' ------------------------
   ' ==> TODO: ADJUST TO NEW ROBOT
-  Const TIB_CORR_ANG            = 60  ' 65, 50
+  Const TIB_CORR_ANG            = 55  ' 65, 50
   Const BODY_R                  = 70  ' 60, Body radius [mm]
   Const BODY_COX_ANG            = 60  ' Fixed leg offset angle around body
   ' <==
@@ -574,7 +563,7 @@ End Sub
 ' - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 Sub R_Power _on
   ' Powers the robot up if `_on` is true, otherwise goes into resting
-  Local integer n = 0
+  Local integer n = 0, res
   If _on And R_running = 1 Then
     ' Startup sequence ...
     Print "Powering up ..."
@@ -595,7 +584,7 @@ Sub R_Power _on
     R_running = 2
 
     ' Start thread that monitors servos
-    Thread Start THR_SERVO SIZE 16 LOCALS 42, R__taskServoState
+    Thread Start THR_SERVO SIZE 8 LOCALS 42, R__taskServoState
 
    'R_RGB_LED RGB_I_PULSE, ,,, 1
     Print "| Done"
@@ -616,13 +605,21 @@ Sub R_Power _on
     Loop Until n > 10
     Print
 
+   ' Turn gate generator off
+    R_switchGaitGen 0
+    Pause 500
+
+    Math Set 0, ggn_legAng()
+    ggn_dtMov = 1000
+    R__executeMove
+    R_waitForServos Timer +1000, 1500, res
+    If res = 0 Then Print "| Time-out"
+
     ' Wait for servo monitoring thread to end
     R_running = 1
     Thread Wait THR_SERVO
 
-    ' Turn gate generator and servos off
-     R_switchGaitGen 0
-    Pause 500
+   ' Turn servos off
     R_servosOff
 
    'R_RGB_LED RGB_I_PULSE, ,,, 1
@@ -1444,8 +1441,6 @@ Sub R__moveAllServos p(), dur_ms%, read_pos_first%
   Thread Unlock LCK_ST_ACCESS
   srv_tMoveEnd = Timer +dt_move
 
-  ' Start interrupt routine
- 'SetTick SRV_TICK_RATE_MS, R__cbServo, 1
   If DEBUG And DEB_SRV Then _t = Timer -_t : Print "# ";Str$(_t,3,1);"ms]"
 End Sub
 
@@ -1466,14 +1461,14 @@ Sub R__moveCheck pTrg(), inDeg%
 End Sub
 
 
-Function R_waitForServos(t_end_ms, timeout_ms%) As Integer
+Sub R_waitForServos t_end_ms, timeout_ms%, res%
   ' Waits until `t_end_ms` (the time when the current move is expected to
   ' finish, then checks all servos to confirm they actually stopped moving.
   ' If any are still moving (or not responding), keeps polling until
-  ' `timeout_ms%` has elapsed. Returns 1 if all servos are confirmed stopped
-  '  in time and 0 on timeout.
+  ' `timeout_ms%` has elapsed. Returns `res% = 1` if all servos are confirmed
+  ' stopped in time and 0 on timeout.
   Local Integer i, tRem
-  R_waitForServos = 0
+  res% = 1
 
   ' Wait until the move is expected to be finished
   tRem = t_end_ms -Timer
@@ -1483,12 +1478,13 @@ Function R_waitForServos(t_end_ms, timeout_ms%) As Integer
   Thread Lock LCK_ST_ACCESS
   For i=0 To SRV_N -1
     ST_waitForStop ST_srv(i).ID, MAX(timeout_ms% -(Timer -t_end_ms), 0)
-    If ST_isMoving(ST_srv(i).ID) = 1 Then Exit Function
-    If Timer -t_end_ms > timeout_ms% Then Exit Function
+    If ST_isMoving(ST_srv(i).ID) = 1 Or Timer -t_end_ms > timeout_ms% Then
+      res% = 0
+      Exit For
+    EndIf
   Next
   Thread Unlock LCK_ST_ACCESS
-  R_waitForServos = 1
-End Function
+End Sub
 
 ' - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 Sub R_servosOff
@@ -1548,18 +1544,18 @@ Sub R_getServoState _srv As STServoT, state%
     If state% < &H02 Then Exit Sub
   EndIf
   If state% And SRV_STATE_CONF Then
-    d$ = ST_readReg$(id, ST_ADDR_MIN_ANGLE_L, 2)
+    ST_readReg id, ST_ADDR_MIN_ANGLE_L, 2, d$
     _srv.lim_raw(0) = Peek(Var d$, 1) Or (Peek(Var d$, 2) << 8)
-    d$ = ST_readReg$(id, ST_ADDR_MAX_ANGLE_L, 2)
+    ST_readReg id, ST_ADDR_MAX_ANGLE_L, 2, d$
     _srv.lim_raw(1) = Peek(Var d$, 1) Or (Peek(Var d$, 2) << 8)
-    d$ = ST_readReg$(id, ST_ADDR_OFS_L, 2)
+    ST_readReg id, ST_ADDR_OFS_L, 2, d$
     raw = Peek(Var d$, 1) Or (Peek(Var d$, 2) << 8)
     corr = raw And &H7FF
     If raw And &H800 Then corr = -corr
     _srv.posOffs = corr
-    d$ = ST_readReg$(id, ST_ADDR_ACC, 1)
+    ST_readReg id, ST_ADDR_ACC, 1, d$
     _srv.accel = Peek(Var d$, 1)
-    d$ = ST_readReg$(id, ST_ADDR_GOAL_SPEED_L, 2)
+    ST_readReg id, ST_ADDR_GOAL_SPEED_L, 2, d$
     _srv.speed = Peek(Var d$, 1) Or (Peek(Var d$, 2) << 8)
     If state% < &H04 Then Exit Sub
   EndIf
@@ -1643,7 +1639,7 @@ End Sub
 ' - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 Sub R_servoCalibHelper
   ' Offers a simple interface to interact with the servos
-  Local Integer id = 1, v, p, zoff, lmin, lmax, j, t, nSrv = SRV_N
+  Local Integer id = 1, v, p, zoff, lmin, lmax, j, t, nSrv = SRV_N, ch
   Local String s$
   Do
     Print Chr$(27) +"[2J" +Chr$(27) +"[H";
@@ -1660,44 +1656,49 @@ Sub R_servoCalibHelper
     Print "'L`     change angle limits"
     Print "'U`     update all"
     Print "Exit with ESC"
-    Do : s$ = UCASE$(Inkey$) : Loop Until Len(s$) > 0
-    Select Case s$
-      Case "S"
+    Do : ch = Asc(Inkey$) : Loop Until ch <> 0
+    Select Case ch
+      Case 128, 129
+        Inc id, Choice(ch = 128, -1, 1)
+        If id < 1 Then id = 1
+        If id > nSrv Then id = nSrv
+
+      Case 115 '"s"
         Print "New ID (1..";SRV_N;")"
         Input v
         id = MIN(SRV_N, MAX(1, v))
         R_getServoState ST_srv(id -1), SRV_STATE_POS
 
-      Case "C"
+      Case 99 '"c"
         Print "Centering ..."
         ST_setPos id, 2047, 1
         Pause 1000
         R_getServoState ST_srv(id -1), SRV_STATE_POS
 
-      Case "P"
+      Case 112 '"p"
         R_getServoState ST_srv(id -1), SRV_STATE_POS
 
-      Case "M"
+      Case 109 '"m"
         Print "New position (0..4095)";
         Input v
         v = MIN(ST_RES -1, MAX(0, v))
         ST_setPos id, v, 1
         R_getServoState ST_srv(id -1), SRV_STATE_POS
 
-      Case "+","-"
+      Case 43,45 '"+","-"
         p = ST_srv(id -1).pos_raw
-        p = MIN(ST_RES -1, MAX(0, Choice(s$ = "+", p +100, p -100)))
+        p = MIN(ST_RES -1, MAX(0, Choice(ch = 43, p +100, p -100)))
         ST_setPos id, p, 1
         R_getServoState ST_srv(id -1), SRV_STATE_POS
 
-      Case "Z"
+      Case 122 '"z"
         Print "New zero offset (0=off, +/-2047)";
         Input zoff
         zoff = MIN(2047, MAX(-2027, zoff))
         ST_setZeroCorrect id, zoff
         R_getServoState ST_srv(id -1), SRV_STATE_POS Or SRV_STATE_CONF
 
-      Case "L"
+      Case 108 '"l"
         Print "New minimum limit (0..4095)";
         Input lmin
         lmin = MIN(ST_RES -1, MAX(0, lmin))
@@ -1707,13 +1708,13 @@ Sub R_servoCalibHelper
         ST_setAngleLimits id, lmin, lmax
         R_getServoState ST_srv(id -1), SRV_STATE_POS Or SRV_STATE_CONF
 
-      Case "U"
+      Case 117 '"u"
         For j=0 To nSrv -1
           R_getServoState ST_srv(id -1), &HFF
         Next
     End Select
-    Pause 100
-  Loop Until Asc(LEFT$(s$, 1)) = 27
+    Pause 20
+  Loop Until ch = 27
 End Sub
 
 ' =========================================================================

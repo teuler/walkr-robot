@@ -1,5 +1,5 @@
-' lib_input.bas v0.1.2
-' ----------------------
+' lib_input.bas v0.1.4
+' --------------------
 ' Control robot by keyboard via console or gamepad
 ' (not a stand-alone library, for `hps_cli.bas`)
 '
@@ -11,6 +11,8 @@
 ' v0.1.3 (2026-10-04)
 ' - Refactored to replace `.` with `_` in variable, constant, and procedure
 '   names (to make the job easier for the compiler)
+' v0.1.4 (2026-12-21)
+' - Length-limit strings
 '
 ' ---------------------------------------------------------------------------
 Print "Keyboard and gamepad input routines in library (not standalone)"
@@ -47,7 +49,7 @@ End Sub
 Function ctrlByKeyboard(_in As inputT) As Integer
   ' Check for keyboard input and handle if, if possible. Returns
   ' key code or 0, if no key was pressed
-  Local string key$
+  Local string key$ Length 2
   Local integer ch = 0
   Local v1
   _in.cmd = 0
@@ -206,7 +208,7 @@ Function ctrlByGamepad(_in As inputT) As Integer
   ' Check for gamepad input and handle if, if possible. Returns
   ' key code or 0, if no key was pressed
   Static integer _data(6), _mode(1) = (-1,-1)
-  Local string key$
+  Local string key$ Length 2
   Local integer changed(6), centred(6), i, v1
   Local Float di
   If _mode(0) < 0 Then

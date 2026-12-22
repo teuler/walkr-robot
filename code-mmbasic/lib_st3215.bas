@@ -1,4 +1,4 @@
-' lib_st3215.bas v0.1.1
+' lib_st3215.bas v0.1.2
 ' ---------------------
 ' ST3215 servo library 
 ' This is a translation of the `Mickael-Roger/python-st3215` package on
@@ -22,6 +22,8 @@
 ' v0.1.1 (2026-10-04)
 ' - Refactored to replace `.` with `_` in variable, constant, and procedure
 '   names (to make the job easier for the compiler)
+' v0.1.2 (2026-12-22)
+' - Some functions replaced by subroutines to lower the use of stack
 '
 ' ---------------------------------------------------------------------------
 Print "ST3215 servo routines"
@@ -114,7 +116,7 @@ Function ST_ping(id%) As Integer
   ST_lastError = Peek(Var pkt$, 3)
   If ST_lastError <> 0 Then ST_ping = 0 : Exit Function
 
-  pkt$ = ST_readReg$(id%, ST_ADDR_MODEL_L, 2)
+  ST_readReg id%, ST_ADDR_MODEL_L, 2, pkt$
   If Len(pkt$) < 2 Then ST_ping = 0 : Exit Function
   If Peek(Var pkt$, 1) = 0 And Peek(Var pkt$, 2) = 0 Then
     ' No valid model number returned
@@ -137,7 +139,7 @@ End Function
 ' - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
 Function ST_getPos(id%) As Integer
   Local String d$ Length 8
-  d$ = ST_readReg$(id%, ST_ADDR_PRESENT_POS_L, 2)
+  ST_readReg id%, ST_ADDR_PRESENT_POS_L, 2, d$
   ST_getPos = -1
   If Len(d$) < 2 Or ST_lastError <> 0 Then Exit Function
   ST_getPos = Peek(Var d$, 1) Or (Peek(Var d$, 2) << 8)
@@ -146,7 +148,7 @@ End Function
 Function ST_getVoltage(id%) As Float
   Local String d$ Length 8
   ST_getVoltage = -1
-  d$ = ST_readReg$(id%, ST_ADDR_PRESENT_VOLT, 1)
+  ST_readReg id%, ST_ADDR_PRESENT_VOLT, 1, d$
   If Len(d$) < 1 Or ST_lastError <> 0 Then Exit Function
   ST_getVoltage = Peek(Var d$, 1) *0.1
 End Function
@@ -154,7 +156,7 @@ End Function
 Function ST_getCurrent(id%) As Float
   Local String d$ Length 8
   ST_getCurrent = -1
-  d$ = ST_readReg$(id%, ST_ADDR_PRESENT_CURR_L, 1)
+  ST_readReg id%, ST_ADDR_PRESENT_CURR_L, 1, d$
   If Len(d$) < 1 Or ST_lastError <> 0 Then Exit Function
   ST_getCurrent = Peek(Var d$, 1) *6.5
 End Function
@@ -162,7 +164,7 @@ End Function
 Function ST_getTemp(id%) As Integer
   Local String d$ Length 8
   ST_getTemp = -1
-  d$ = ST_readReg$(id%, ST_ADDR_PRESENT_TEMP, 1)
+  ST_readReg id%, ST_ADDR_PRESENT_TEMP, 1, d$
   If Len(d$) < 1 Or ST_lastError <> 0 Then Exit Function
   ST_getTemp = Peek(Var d$, 1)
 End Function
@@ -170,15 +172,15 @@ End Function
 Sub ST_getUIT id%, _flag, _U, _I, _T
   Local String d$ Length 8
   If _flag And &H01 Then
-    d$ = ST_readReg$(id%, ST_ADDR_PRESENT_VOLT, 1)
+    ST_readReg id%, ST_ADDR_PRESENT_VOLT, 1, d$
     If Len(d$) > 0 And ST_lastError = 0 Then _U = Peek(Var d$, 1) *0.1
   EndIf 
   If _flag And &H02 Then
-    d$ = ST_readReg$(id%, ST_ADDR_PRESENT_CURR_L, 1)
+    ST_readReg id%, ST_ADDR_PRESENT_CURR_L, 1, d$
     If Len(d$) > 0 And ST_lastError = 0 Then _I = Peek(Var d$, 1) *6.5
   EndIf
   If _flag And &H04 Then
-    d$ = ST_readReg$(id%, ST_ADDR_PRESENT_TEMP, 1)
+    ST_readReg id%, ST_ADDR_PRESENT_TEMP, 1, d$
     If Len(d$) > 0 And ST_lastError = 0 Then _T = Peek(Var d$, 1)
   EndIf  
 End Sub  
@@ -187,7 +189,7 @@ Function ST_getLoad(id%) As Integer
   Local String d$ Length 8
   Local Integer v
   ST_getLoad = -9999
-  d$ = ST_readReg$(id%, ST_ADDR_PRESENT_LOAD_L, 2)
+  ST_readReg id%, ST_ADDR_PRESENT_LOAD_L, 2, d$
   If Len(d$) < 2 Or ST_lastError <> 0 Then Exit Function
   v = Peek(Var d$, 1) Or (Peek(Var d$, 2) << 8)
   If v >= 1024 Then v = 1024 -v
@@ -197,7 +199,7 @@ End Function
 Function ST_isMoving(id%) As Integer
   Local String d$ Length 8
   ST_isMoving = -1
-  d$ = ST_readReg$(id%, ST_ADDR_MOVING, 1)
+  ST_readReg id%, ST_ADDR_MOVING, 1, d$
   If Len(d$) < 1 Or ST_lastError <> 0 Then Exit Function
   ST_isMoving = Choice(Peek(Var d$, 1) <> 0, 1, 0)
 End Function
@@ -211,27 +213,32 @@ End Function
 ' Note: No in-depth error checking!
 ' - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - 
 Sub ST_setAccel id%, acc%
-  Local integer res = ST_writeReg(id%, ST_ADDR_ACC, Chr$(acc% And &HFF))
+  Local integer res
+  ST_writeReg id%, ST_ADDR_ACC, Chr$(acc% And &HFF), res
 End Sub
 
 Sub ST_setSpeed id%, speed%
   Local String vel$ Length 3
+  Local integer res
   vel$ = Chr$(speed% And &HFF) +Chr$((speed% >> 8) And &HFF)
-  Local integer res = ST_writeReg(id%, ST_ADDR_GOAL_SPEED_L, vel)
+  ST_writeReg id%, ST_ADDR_GOAL_SPEED_L, vel, res
 End Sub
 
 Sub ST_startServo id%
-  Local Integer res = ST_writeReg(id%, ST_ADDR_TORQ_ENABLE, Chr$(1))
+  Local Integer res
+  ST_writeReg id%, ST_ADDR_TORQ_ENABLE, Chr$(1), res
 End Sub
 
 Sub ST_stopServo id%
-  Local Integer res = ST_writeReg(id%, ST_ADDR_TORQ_ENABLE, Chr$(0))
+  Local Integer res
+  ST_writeReg id%, ST_ADDR_TORQ_ENABLE, Chr$(0), res
 End Sub
 
 Sub ST_setPos id%, _pos%, _wait%
   Local String p$ Length 2
+  Local Integer res
   p$ = Chr$(_pos% And &HFF) + Chr$((_pos% >> 8) And &HFF)
-  Local Integer res = ST_writeReg(id%, ST_ADDR_GOAL_POS_L, p)
+  ST_writeReg id%, ST_ADDR_GOAL_POS_L, p, res
   If _wait% Then Do While ST_isMoving(id%) : Pause 10 : Loop
 End Sub
 
@@ -250,12 +257,12 @@ Sub ST_setAngleLimits id%, _min%, _max%
   Else
     Print "Restricting range of servo #";id%;" to ";mi;" .. ";ma
   EndIf
-  res = ST_writeReg(id%, ST_ADDR_LOCK, Chr$(0)) : Pause 50
+  ST_writeReg id%, ST_ADDR_LOCK, Chr$(0), res : Pause 50
   d$ = Chr$(mi And &HFF) +Chr$((mi >> 8) And &HFF)
-  res = ST_writeReg(id%, ST_ADDR_MIN_ANGLE_L, d$) : Pause 50
+  ST_writeReg id%, ST_ADDR_MIN_ANGLE_L, d$, res : Pause 50
   d$ = Chr$(ma And &HFF) +Chr$((ma >> 8) And &HFF)
-  res = ST_writeReg(id%, ST_ADDR_MAX_ANGLE_L, d$) : Pause 50
-  res = ST_writeReg(id%, ST_ADDR_LOCK, Chr$(1))
+  ST_writeReg id%, ST_ADDR_MAX_ANGLE_L, d$, res : Pause 50
+  ST_writeReg id%, ST_ADDR_LOCK, Chr$(1), res
   Pause 1000
   Print "| Done."
 End Sub
@@ -270,9 +277,9 @@ Sub ST_setZeroCorrect id%, _corr%
   If _corr% < 0 Then mg = mg Or &H800
   Print "Setting zero correction of servo #";id%;" to ";_corr%
   d$ = Chr$(mg And &HFF) +Chr$((mg >> 8) And &HFF)
-  res = ST_writeReg(id%, ST_ADDR_LOCK, Chr$(0)) : Pause 50
-  res = ST_writeReg(id%, ST_ADDR_OFS_L, d$) : Pause 50
-  res = ST_writeReg(id%, ST_ADDR_LOCK, Chr$(1))
+  ST_writeReg id%, ST_ADDR_LOCK, Chr$(0), res : Pause 50
+  ST_writeReg id%, ST_ADDR_OFS_L, d$, res : Pause 50
+  ST_writeReg id%, ST_ADDR_LOCK, Chr$(1), res
   Pause 1000
   Print "| Done."
 End Sub
@@ -283,9 +290,9 @@ Sub ST_setMode id%, opmode%
   ' sequence as ChangeId/ChangeBaudrate/setAngleLimits.
   Local Integer res
   Print "Setting mode of servo #";id%;" to ";opmode%
-  res = ST_writeReg(id%, ST_ADDR_LOCK, Chr$(0)) : Pause 50
-  res = ST_writeReg(id%, ST_ADDR_MODE, Chr$(opmode% And &HFF)) : Pause 50
-  res = ST_writeReg(id%, ST_ADDR_LOCK, Chr$(1))
+  ST_writeReg id%, ST_ADDR_LOCK, Chr$(0), res : Pause 50
+  ST_writeReg id%, ST_ADDR_MODE, Chr$(opmode% And &HFF), res : Pause 50
+  ST_writeReg id%, ST_ADDR_LOCK, Chr$(1), res
   Pause 1000
   Print "| Done."
 End Sub
@@ -303,18 +310,18 @@ End Sub
 ' ---------------------------------------------------------------------------
 ' ST3215 - Generic register read/write, used by every function above
 ' ---------------------------------------------------------------------------
-Function ST_readReg$(id%, addr%, nBytes%)
+Sub ST_readReg id%, addr%, nBytes%, res$
   ' Read register at address `addr%` of servo `id%`
   Local String pkt$
   ST_lastOk = 0
   ST_lastError = 0
   ST_sendPacket id%, ST_INST_READ, Chr$(addr%) +Chr$(nBytes%)
   pkt$ = ST_rxPacketFor$(id%, ST_TIMEOUT_MS)
-  If Len(pkt$) = 0 Then ST_readReg$ = "" : Exit Function
+  If Len(pkt$) = 0 Then res$ = "" : Exit Sub
   ST_lastError = Peek(Var pkt$, 3)
   ST_lastOk = 1
-  ST_readReg$ = Mid$(pkt$, 4, nBytes%)
-End Function
+  res$ = Mid$(pkt$, 4, nBytes%)
+End Sub
 
 /*
 Function ST_readRegByte(id%, addr%)
@@ -331,7 +338,7 @@ Function ST_readRegByte(id%, addr%)
 End Function
 */
 
-Function ST_writeReg(id%, addr%, payload$) As Integer
+Sub ST_writeReg id%, addr%, payload$, res%
   ' Write to register at address `addr%` of servo `id%`
   Local String pkt$
   ST_lastOk = 0
@@ -340,34 +347,34 @@ Function ST_writeReg(id%, addr%, payload$) As Integer
   If id% >= ST_BROADCAST_ID Then
     ' Broadcast: no servo replies
     ST_lastOk = 1
-    ST_writeReg = 1
-    Exit Function
+    res% = 1
+    Exit Sub
   EndIf
   pkt$ = ST_rxPacketFor$(id%, ST_TIMEOUT_MS)
-  If Len(pkt$) = 0 Then ST_writeReg = 0 : Exit Function
+  If Len(pkt$) = 0 Then res% = 0 : Exit Sub
   ST_lastError = Asc(Mid$(pkt$, 3, 1))
   ST_lastOk = 1
-  ST_writeReg = (ST_lastError = 0)
-End Function
+  res% = (ST_lastError = 0)
+End Sub
 
 ' - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-' ST3215 - Helper functions
+' ST3215 - Helper functions and subroutines
 ' - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
-Function ST_checksum(id%, plen%, b0%, params$) As Integer
+Sub ST_checksum id%, plen%, b0%, params$, res%
   ' Checksum: ~(id + len + b0 + sum(params)) & 0xFF
   ' b0 is the instruction byte on TX, or the error byte on RX (same formula)
   Local Integer i, sum = id% +plen% +b0%
   For i=1 To Len(params$)
     Inc sum, Peek(Var params$, i)
   Next
-  ST_checksum = 255 -(sum Mod 256)
-End Function
+  res% = 255 -(sum Mod 256)
+End Sub
 
 Sub ST_sendPacket id%, inst%, params$
   ' Send one instruction packet
   Static String cmd$ = Chr$(255) +Chr$(255) +Space$(3)
   Local Integer chk, pLen = Len(params$) +2
-  chk = ST_checksum(id%, pLen, inst%, params$)
+  ST_checksum id%, pLen, inst%, params$, chk
   Poke Var cmd$, 3, id%
   Poke Var cmd$, 4, plen
   Poke Var cmd$, 5, inst%
@@ -375,20 +382,7 @@ Sub ST_sendPacket id%, inst%, params$
 End Sub
 
 /*
-Function ST_readBytes$(n%, timeout_ms%)
-  ' Read exactly n bytes from the port, or fewer if `timeout_ms` expires
-  Local String buf$ = "", chunk$
-  Local Integer t0 = Timer, nBuf = 0, nChu
-  Do While nBuf < n%
-    chunk$ = Input$(n% -nBuf, ST_fnbr)
-    nChu = Len(chunk$)
-    If nChu > 0 Then Cat buf$, chunk$ : Inc nBuf, nChu : EndIf
-    If Timer -t0 > timeout_ms% Then Exit Do
-  Loop
-  ST_readBytes$ = buf$
-End Function
-*/
-Function ST_readBytes$(n%, timeout_ms%)
+Sub ST_readBytes n%, timeout_ms%, res$
   ' Read exactly n bytes from the port, or fewer if `timeout_ms` expires
   Local String buf$ = "", chunk$
   Local Integer t0 = Timer
@@ -397,8 +391,20 @@ Function ST_readBytes$(n%, timeout_ms%)
     If Len(chunk$) > 0 Then Cat buf$, chunk$
     If Timer -t0 > timeout_ms% Then Exit Do
   Loop
-  ST_readBytes$ = buf$
-End Function
+  res$ = buf$
+End Sub
+*/
+Sub ST_readBytes n%, timeout_ms%, buf$
+  ' Read exactly n bytes from the port, or fewer if `timeout_ms` expires
+  Local String chunk$
+  Local Integer t0 = Timer
+  buf$ = "" 
+  Do While Len(buf$) < n%
+    chunk$ = Input$(n% -Len(buf$), ST_fnbr)
+    If Len(chunk$) > 0 Then Cat buf$, chunk$
+    If Timer -t0 > timeout_ms% Then Exit Do
+  Loop
+End Sub
 
 Function ST_rxPacket$(timeout_ms%) As String
   ' Receive one status packet, any ID. Returns empty string on timeout or
@@ -411,7 +417,7 @@ Function ST_rxPacket$(timeout_ms%) As String
   Local Integer t0 = Timer, id, plen, chk
   ST_rxPacket$ = ""
   Do
-    b$ = ST_readBytes$(1, MAX(timeout_ms% -(Timer -t0), 0))
+    ST_readBytes 1, MAX(timeout_ms% -(Timer -t0), 0), b$
     If Len(b$) = 0 Then Exit Function
     If Asc(b$) = 255 Then
       Cat hdr$, b$
@@ -421,18 +427,18 @@ Function ST_rxPacket$(timeout_ms%) As String
     EndIf
     If Timer -t0 > timeout_ms% Then Exit Function
   Loop
-  b$ = ST_readBytes$(2, MAX(timeout_ms% -(Timer -t0), 0))
+  ST_readBytes 2, MAX(timeout_ms% -(Timer -t0), 0), b$
   If Len(b$) < 2 Then Exit Function
   id = Peek(Var b$, 1)
   plen = Peek(Var b$, 2)
   If plen < 2 Then Exit Function
 
-  rest$ = ST_readBytes$(plen, MAX(timeout_ms% -(Timer -t0), 0))
+  ST_readBytes plen, MAX(timeout_ms% -(Timer -t0), 0), rest$
   If Len(rest$) < plen Then Exit Function
 
   errByte$ = Mid$(rest$, 1, 1)
   paramsOnly$ = Mid$(rest$, 2, plen -2)
-  chk = ST_checksum(id, plen, Asc(errByte$), paramsOnly$)
+  ST_checksum id, plen, Asc(errByte$), paramsOnly$, chk
   If chk <> Asc(Mid$(rest$, plen, 1)) Then Exit Function
   ST_rxPacket$ = Chr$(id) +Chr$(plen) +rest$
 End Function

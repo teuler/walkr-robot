@@ -21,6 +21,37 @@ setup and usage.
   (third-party clone, not part of this repo). Its colcon build prints many
   warnings on stderr but succeeds.
 
+## MMBasic firmware (`code-mmbasic/`)
+
+- Runs on WebMite RP2350A, firmware `WebMiteRP2350V8.00.00RC7.uf2`. Manual:
+  `datasheets/PicoMite_User_ManualV8.00.00RC7.pdf`. Firmware source:
+  https://github.com/UKTailwind/PicoMite (check it when the manual does not
+  explain a message). `Str$(MM.Info(VERSION))` truncates; use
+  `Str$(MM.Info(VERSION),1,6)` (RC7 = 8.000057, RC6 = 8.000056, b7 = 8.000007).
+- `hpx_srv.bas` loads `lib_input.bas` and `lib_st3215.bas` via `Library Load`.
+  A thread (`R__taskServoState`, started in `R_Power 1`) polls servo
+  U/I/T; servo bus access is guarded by `Thread Lock LCK_ST_ACCESS`
+  (always unlock before leaving a routine). Quitting (Esc) exits the main
+  loop; `R_Power 0` then does the whole power-down (settle, gait off, move
+  to 0°, wait for thread, servos off).
+- **Stack:** only FUNCTION calls nest on the processor stack (a nested
+  `ExecuteProgram`, ~1.3 KB per level without `OPTION COMPILE ON`); SUB
+  calls use none (MMBasic's own `gosubstack`). String variables live on the
+  heap, so `Length` does not save stack. The main stack is small (~10 KB on
+  this build, RC7 has ~1.2 KB less than RC6). Keep FUNCTION nesting
+  shallow: prefer SUBs that return results through a by-reference
+  parameter — and the caller's variable must have the parameter's type,
+  otherwise MMBasic passes a copy and the result is silently lost.
+  `ST_checksum` and `ST_writeReg` are already SUBs; the read chain
+  (getter → `ST_readReg$` → `ST_rxPacketFor$` → `ST_rxPacket$` →
+  `ST_readBytes$`) is still 5 FUNCTION levels.
+- "Warning: the stack came within N bytes of its limit, at depth D" is
+  printed at the prompt after a run; it covers the main stack only (not
+  threads). D did not reflect FUNCTION nesting in practice (showed 0 while
+  the cause was the servo library's FUNCTION chain). Diagnose with
+  `MM.Info(STACK FREE)` (current margin) and, on WebMite RP2350,
+  `MM.Info(STACKPEAK)`.
+
 ## UDP data path
 
 Robot (192.168.178.164) → Windows host (192.168.178.38, `UDP_IP$` in
@@ -97,5 +128,9 @@ not powered.
   `ST_srv(j).U_V` for them.
 - `protocol.py` (ROS bridge) rejects `SRVS` packets with empty fields;
   it needs to hold values like `ServoStatusStore` does.
+- RC6 → RC7 main-stack reduction (STACK FREE at the main loop 7392 →
+  6196) reported on TheBackShed; awaiting answer.
+- Optional: convert `ST_readBytes$` and `ST_rxPacket$` (also called
+  directly in `R_getAllServoPos`) to SUBs for more stack margin.
 - Not yet done: diagnostics (low-voltage / over-current warnings for
   `rqt_robot_monitor`).

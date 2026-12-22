@@ -32,3 +32,5 @@ Thumbs.db
 archive/
 3d-printed-parts/
 tests/
+.claude/
+*.FCBak
