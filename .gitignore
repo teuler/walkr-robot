@@ -29,8 +29,7 @@ ENV/
 Thumbs.db
 
 # Other (temporary) excludes
-archive/
-3d-printed-parts/
 tests/
 .claude/
 *.FCBak
+datasheets-other/
