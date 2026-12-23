@@ -33,3 +33,6 @@ tests/
 .claude/
 *.FCBak
 datasheets-other/
+pcb/grb/
+pcb/walkr-power/jlcpcb/
+pcb/walkr-power/walkr-power-backups/
