@@ -42,9 +42,11 @@ setup and usage.
   shallow: prefer SUBs that return results through a by-reference
   parameter — and the caller's variable must have the parameter's type,
   otherwise MMBasic passes a copy and the result is silently lost.
-  `ST_checksum` and `ST_writeReg` are already SUBs; the read chain
-  (getter → `ST_readReg$` → `ST_rxPacketFor$` → `ST_rxPacket$` →
-  `ST_readBytes$`) is still 5 FUNCTION levels.
+  In `lib_st3215.bas` all internal layers are SUBs with a result
+  parameter (`ST_readReg`, `ST_writeReg`, `ST_rxPacketFor`, `ST_rxPacket`,
+  `ST_readBytes`, `ST_checksum`); only the public getters (`ST_getPos`,
+  `ST_isMoving`, `ST_ping`, …) are FUNCTIONs, so servo access nests at
+  most 1 FUNCTION level.
 - "Warning: the stack came within N bytes of its limit, at depth D" is
   printed at the prompt after a run; it covers the main stack only (not
   threads). D did not reflect FUNCTION nesting in practice (showed 0 while
@@ -130,7 +132,5 @@ not powered.
   it needs to hold values like `ServoStatusStore` does.
 - RC6 → RC7 main-stack reduction (STACK FREE at the main loop 7392 →
   6196) reported on TheBackShed; awaiting answer.
-- Optional: convert `ST_readBytes$` and `ST_rxPacket$` (also called
-  directly in `R_getAllServoPos`) to SUBs for more stack margin.
 - Not yet done: diagnostics (low-voltage / over-current warnings for
   `rqt_robot_monitor`).

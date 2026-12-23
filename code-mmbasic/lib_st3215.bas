@@ -111,7 +111,7 @@ Function ST_ping(id%) As Integer
   If id% >= ST_BROADCAST_ID Or id% =0 Then ST_ping = 0 : Exit Function
 
   ST_sendPacket id%, ST_INST_PING, ""
-  pkt$ = ST_rxPacketFor$(id%, ST_TIMEOUT_MS)
+  ST_rxPacketFor id%, ST_TIMEOUT_MS, pkt$
   If Len(pkt$) = 0 Then ST_ping = 0 : Exit Function
   ST_lastError = Peek(Var pkt$, 3)
   If ST_lastError <> 0 Then ST_ping = 0 : Exit Function
@@ -316,7 +316,7 @@ Sub ST_readReg id%, addr%, nBytes%, res$
   ST_lastOk = 0
   ST_lastError = 0
   ST_sendPacket id%, ST_INST_READ, Chr$(addr%) +Chr$(nBytes%)
-  pkt$ = ST_rxPacketFor$(id%, ST_TIMEOUT_MS)
+  ST_rxPacketFor id%, ST_TIMEOUT_MS, pkt$
   If Len(pkt$) = 0 Then res$ = "" : Exit Sub
   ST_lastError = Peek(Var pkt$, 3)
   ST_lastOk = 1
@@ -350,7 +350,7 @@ Sub ST_writeReg id%, addr%, payload$, res%
     res% = 1
     Exit Sub
   EndIf
-  pkt$ = ST_rxPacketFor$(id%, ST_TIMEOUT_MS)
+  ST_rxPacketFor id%, ST_TIMEOUT_MS, pkt$
   If Len(pkt$) = 0 Then res% = 0 : Exit Sub
   ST_lastError = Asc(Mid$(pkt$, 3, 1))
   ST_lastOk = 1
@@ -406,7 +406,7 @@ Sub ST_readBytes n%, timeout_ms%, buf$
   Loop
 End Sub
 
-Function ST_rxPacket$(timeout_ms%) As String
+Sub ST_rxPacket timeout_ms%, res$
   ' Receive one status packet, any ID. Returns empty string on timeout or
   ' bad checksum. On success returns:
   '   Chr$(id) +Chr$(length) +Chr$(error) +params +Chr$(chk)
@@ -415,51 +415,51 @@ Function ST_rxPacket$(timeout_ms%) As String
   Local String b$, hdr$ = "", rest$
   Local String errByte$ Length 2, paramsOnly$
   Local Integer t0 = Timer, id, plen, chk
-  ST_rxPacket$ = ""
+  res$ = ""
   Do
     ST_readBytes 1, MAX(timeout_ms% -(Timer -t0), 0), b$
-    If Len(b$) = 0 Then Exit Function
+    If Len(b$) = 0 Then Exit Sub
     If Asc(b$) = 255 Then
       Cat hdr$, b$
       If Len(hdr$) >= 2 Then Exit Do
     Else
       hdr$ = ""
     EndIf
-    If Timer -t0 > timeout_ms% Then Exit Function
+    If Timer -t0 > timeout_ms% Then Exit Sub
   Loop
   ST_readBytes 2, MAX(timeout_ms% -(Timer -t0), 0), b$
-  If Len(b$) < 2 Then Exit Function
+  If Len(b$) < 2 Then Exit Sub
   id = Peek(Var b$, 1)
   plen = Peek(Var b$, 2)
-  If plen < 2 Then Exit Function
+  If plen < 2 Then Exit Sub
 
   ST_readBytes plen, MAX(timeout_ms% -(Timer -t0), 0), rest$
-  If Len(rest$) < plen Then Exit Function
+  If Len(rest$) < plen Then Exit Sub
 
   errByte$ = Mid$(rest$, 1, 1)
   paramsOnly$ = Mid$(rest$, 2, plen -2)
   ST_checksum id, plen, Asc(errByte$), paramsOnly$, chk
-  If chk <> Asc(Mid$(rest$, plen, 1)) Then Exit Function
-  ST_rxPacket$ = Chr$(id) +Chr$(plen) +rest$
-End Function
+  If chk <> Asc(Mid$(rest$, plen, 1)) Then Exit Sub
+  res$ = Chr$(id) +Chr$(plen) +rest$
+End Sub
 
-Function ST_rxPacketFor$(id%, timeout_ms%)
+Sub ST_rxPacketFor id%, timeout_ms%, res$
   ' Like ST_rxPacket$ but discards replies from the wrong ID and keeps
   ' waiting until the overall timeout budget runs out (mirrors txRxPacket's
   ' retry loop in the Python code).
   Local String pkt$
   Local Integer t0 = Timer
-  ST_rxPacketFor$ = ""
+  res$ = ""
   Do
-    pkt$ = ST_rxPacket$(MAX(timeout_ms% -(Timer -t0), 0))
+    ST_rxPacket MAX(timeout_ms% -(Timer -t0), 0), pkt$
     If Len(pkt$) > 0 Then
       If Peek(Var pkt$, 1) = id% Then
-        ST_rxPacketFor$ = pkt$
-        Exit Function
+        res$ = pkt$
+        Exit Sub
       EndIf
     EndIf
-    If Timer -t0 > timeout_ms% Then Exit Function
+    If Timer -t0 > timeout_ms% Then Exit Sub
   Loop
-End Function
+End Sub
 
 ' ---------------------------------------------------------------------------

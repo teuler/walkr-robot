@@ -262,7 +262,7 @@ Start:
   ' Body-related definitions
   ' ------------------------
   ' ==> TODO: ADJUST TO NEW ROBOT
-  Const TIB_CORR_ANG            = 55  ' 65, 50
+  Const TIB_CORR_ANG            = 45  ' 65, 50
   Const BODY_R                  = 70  ' 60, Body radius [mm]
   Const BODY_COX_ANG            = 60  ' Fixed leg offset angle around body
   ' <==
@@ -1620,7 +1620,7 @@ Sub R_getAllServoPos pCurr(), tout_ms%, first_n%
   ' Request the position from all servos via broadcast
   ST_sendPacket ST_BROADCAST_ID, ST_INST_SYNC_READ, params$
   For i=0 To _n -1
-    pkt$ = ST_rxPacket$(_tout)
+    ST_rxPacket _tout, pkt$
     If Len(pkt$) = 0 Then Exit For
     id = Peek(Var pkt$, 1)
     If Peek(Var pkt$, 3) = 0 Then
